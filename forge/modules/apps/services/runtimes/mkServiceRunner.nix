@@ -22,6 +22,9 @@
 #   service gets the flag one time.
 # - `--forge-set <path>:<field>=<value>` sets one field of a `process.configData`
 #   item that has a `format`. The value is parsed as YAML.
+# - `--forge-option <name>=<value>` sets an option of `process.commandOptions`.
+#   The service gets the arguments of the option with that value in place of
+#   the arguments of the default value.
 # - `--forge-help` shows the available configuration and stops.
 # - `--` stops the parsing. The service gets all arguments after it.
 {
@@ -81,6 +84,133 @@ let
 
   flagVariables = lib.filterAttrs (_: variable: variable.flag != null) process.environment;
 
+  # The options of `process.commandOptions`, with the name of the environment
+  # variable that contains the value from `--forge-option`. The runner removes
+  # these variables before it starts the service.
+  commandOptions = lib.optionals parseArguments (
+    lib.imap0 (
+      index: name:
+      process.commandOptions.${name}
+      // {
+        inherit name;
+        variable = "FORGE_OPTION_${toString index}";
+      }
+    ) (lib.attrNames process.commandOptions)
+  );
+
+  optionVariables = lib.concatMapStringsSep " " (option: option.variable) commandOptions;
+
+  # Shell code that adds the arguments of `process.argv` to `args`. Each
+  # option of `commandOptions` replaces its arguments if `--forge-option` set
+  # it. Options that add arguments at the same position (`length = 0`) come
+  # before an option that replaces the argument at that position.
+  argvScript =
+    let
+      words = list: words' (map quoteArg list);
+      value = option: "\"\$${option.variable}\"";
+      optionArgs =
+        option:
+        if option.values != null then
+          ''
+            case ${value option} in
+              ${lib.concatStrings (
+                lib.mapAttrsToList (choice: list: ''
+                  ${esc choice})
+                    ${if list == [ ] then ":" else words list}
+                    ;;
+                '') option.values
+              )}
+            esac
+          ''
+        else
+          words' (map (parts: lib.concatMapStringsSep (value option) quoteArg parts) option.template);
+      words' = list: lib.optionalString (list != [ ]) "args+=(${lib.concatStringsSep " " list})\n";
+      optionScript = option: ''
+        if [ -n "''${${option.variable}+set}" ]; then
+          ${optionArgs option}
+        else
+          ${if option.baseline == [ ] then ":" else words option.baseline}
+        fi
+      '';
+      sorted = lib.sort (
+        a: b: a.start < b.start || (a.start == b.start && a.length == 0 && b.length != 0)
+      ) commandOptions;
+      go =
+        position: options:
+        if options == [ ] then
+          words (lib.drop position process.argv)
+        else
+          let
+            option = lib.head options;
+          in
+          words (lib.sublist position (option.start - position) process.argv)
+          + optionScript option
+          + go (option.start + option.length) (lib.tail options);
+    in
+    "args=()\n" + go 0 sorted;
+
+  # Check the value of an option and put it in the variable of the option.
+  setOption = option: ''
+    ${esc option.name})
+      ${
+        if option.type == "boolean" then
+          ''
+            case "$value" in
+              true | false) ;;
+              *) optionError "true or false" ;;
+            esac
+          ''
+        else if option.enum != null then
+          ''
+            case "$value" in
+              ${lib.concatMapStringsSep " | " esc option.enum}) ;;
+              *) optionError ${esc "one of: ${lib.concatStringsSep ", " option.enum}"} ;;
+            esac
+          ''
+        else if option.type == "integer" then
+          ''
+            if ! [[ "$value" =~ ^-?[0-9]+$ ]]; then optionError "an integer"; fi
+            ${lib.optionalString (option.minimum != null) ''
+              if [ "$value" -lt ${toString option.minimum} ]; then optionError "at least ${toString option.minimum}"; fi
+            ''}
+            ${lib.optionalString (option.maximum != null) ''
+              if [ "$value" -gt ${toString option.maximum} ]; then optionError "at most ${toString option.maximum}"; fi
+            ''}
+          ''
+        else
+          ""
+      }
+      export ${option.variable}="$value"
+      ;;
+  '';
+
+  setOptionScript = lib.optionalString (commandOptions != [ ]) ''
+    unset ${optionVariables}
+
+    optionError() {
+      echo ${esc "${name}: "}"--forge-option $optionName needs $1, not: $value" >&2
+      exit 64
+    }
+
+    setOption() {
+      local spec=$1
+      optionName=''${spec%%=*}
+      value=''${spec#*=}
+      if [ "$optionName" = "$spec" ]; then
+        echo ${esc "${name}: "}"--forge-option needs <name>=<value>, not: $spec" >&2
+        exit 64
+      fi
+      case "$optionName" in
+        ${lib.concatMapStrings setOption commandOptions}
+        *)
+          echo ${esc "${name}: "}"--forge-option cannot set: $optionName" >&2
+          echo ${esc "Options that it can set: ${lib.concatMapStringsSep " " (option: option.name) commandOptions}"} >&2
+          exit 64
+          ;;
+      esac
+    }
+  '';
+
   fieldFiles = lib.filter (file: file.format != null) enabledConfigFiles;
 
   parseFlag =
@@ -122,6 +252,20 @@ let
           details = lib.filter (detail: detail != null) [
             variable.description
             (if variable.enum != null then "One of: ${lib.concatStringsSep ", " variable.enum}." else null)
+            (
+              let
+                minimum = variable.minimum or null;
+                maximum = variable.maximum or null;
+              in
+              if minimum != null && maximum != null then
+                "From ${toString minimum} to ${toString maximum}."
+              else if minimum != null then
+                "At least ${toString minimum}."
+              else if maximum != null then
+                "At most ${toString maximum}."
+              else
+                null
+            )
             (
               if variable.default == null then
                 null
@@ -170,9 +314,19 @@ let
           ++ describeReference "Settings of the files" process.references.configFile
         )
       )
+      (section "Command line options (set with --forge-option <name>=<value>):" (
+        lib.mapAttrsToList (name: option: describeVariable name (option // { flag = null; })) (
+          lib.optionalAttrs parseArguments process.publicOptions
+        )
+      ))
       (section "Options:" (
-        lib.optional (fieldFiles != [ ])
-          "  --forge-set <path>:<field>=<value>\n      Set one field of a configuration file with a format. Example: --forge-set ${(lib.head fieldFiles).path}:server.port=8080\n"
+        lib.optional (commandOptions != [ ])
+          "  --forge-option <name>=<value>\n      Set an option of the command line. Example: --forge-option ${(lib.head commandOptions).name}=${
+              if (lib.head commandOptions).type == "boolean" then "true" else "<value>"
+            }\n"
+        ++
+          lib.optional (fieldFiles != [ ])
+            "  --forge-set <path>:<field>=<value>\n      Set one field of a configuration file with a format. Example: --forge-set ${(lib.head fieldFiles).path}:server.port=8080\n"
         ++ [
           "  --forge-help\n      Show this text.\n"
           "  --\n      Give all next arguments to the service.\n"
@@ -190,6 +344,7 @@ let
       fi
     }
 
+    ${setOptionScript}
     fields=()
     forwarded=()
     while [ "$#" -gt 0 ]; do
@@ -212,6 +367,17 @@ let
           fields+=("''${1#*=}")
           shift
           ;;
+        ${lib.optionalString (commandOptions != [ ]) ''
+          --forge-option)
+            needValue "$@"
+            setOption "$2"
+            shift 2
+            ;;
+          --forge-option=*)
+            setOption "''${1#*=}"
+            shift
+            ;;
+        ''}
         ${lib.concatStrings (lib.mapAttrsToList parseFlag flagVariables)}
         *)
           forwarded+=("$1")
@@ -271,7 +437,8 @@ let
 
   startScript = pkgs.writeShellScript "${name}-start" ''
     command=${esc (if lib.isDerivation command then lib.getExe command else command)}
-    args=(${lib.concatMapStringsSep " " quoteArg process.argv})
+    ${argvScript}
+    ${lib.optionalString (commandOptions != [ ]) "unset ${optionVariables}"}
     ${lib.concatStrings (lib.mapAttrsToList addFlag flagVariables)}
     args+=("$@")
 

@@ -603,6 +603,9 @@ services.
 - Other arguments: the service gets other arguments after the image name after
   `process.argv` and the flags of the variables. The service also gets all arguments
   after `--`.
+- Command line options: `--forge-option <name>=<value>` sets an option of
+  `process.commandModule.modules`. The runner replaces the arguments of the
+  option in `process.argv`. See the command module below.
 - Configuration file fields: `--forge-set <path>:<field>=<value>` sets one field
   of a `process.configData` item that has a `format`. The field is a `yq` path
   and the value is parsed as YAML. The file name extension sets the `format` of
@@ -639,6 +642,15 @@ contains the library modules of these modules.
   `prefix = [ "portable" ]`. Each `process.commandModule.environment` item is a
   `process.environment` item with the description, type, value and flag of an
   option of the module.
+- The user of a built service can change the other options of the command
+  module with a string, integer, boolean or enum type with
+  `--forge-option <name>=<value>`. The name is the path of the option, for
+  example `server`. The build evaluates the module with test values of each
+  option, and finds the arguments of `process.argv` that change. An option is
+  not available if its arguments are not clear, for example if the option
+  changes the arguments of other options. `process.argv` must start with the
+  arguments of the module. `--forge-help` shows the available options, and the
+  _Run_ dialog shows a form of the options.
 - `process.configModule.inputs` gives `process.configData` from the inputs of a
   `config-files.nix` file for
   `forge/upstream/pkgs/pkgs-lib/config-files.nix`. Each
@@ -681,8 +693,9 @@ environment variables that have a description, with the flag of a variable in
 `x-flag`. The label `ngi-forge.config-files`
 contains the configuration files, `ngi-forge.config` the JSON Schema, the
 value and the format of the fields of each file in
-`process.configModule.settings`, and
-`ngi-forge.references` the references:
+`process.configModule.settings`, `ngi-forge.options` the options of the
+command module that `--forge-option` sets, and `ngi-forge.references` the
+references:
 
 ```bash
 podman image inspect --format '{{ index .Labels "ngi-forge.environment" }}' \
