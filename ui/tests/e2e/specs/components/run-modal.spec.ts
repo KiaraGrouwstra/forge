@@ -7,6 +7,8 @@ import {
   TEST_PARAMETER_APP_NAME,
   TEST_PARAMETER_ENUM,
   TEST_PARAMETER_FLAG,
+  TEST_PARAMETER_OPTION,
+  TEST_PARAMETER_OPTION_FLAG,
   TEST_PARAMETER_VALUE,
   TEST_PARAMETER_VARIABLE,
 } from "../constants";
@@ -49,6 +51,20 @@ test.describe("Run Modal and Hash State", () => {
       TEST_PARAMETER_VALUE,
     );
     await expect(configure).toContainText(TEST_PARAMETER_FLAG);
+  });
+
+  test("a changed command line option becomes a --forge-option flag", async ({ page }) => {
+    await page.goto(`./app/${TEST_PARAMETER_APP_NAME}#run-container`);
+
+    const configure = page.getByTestId("run-container-configure");
+    await configure.getByText("Configure services").click();
+    const form = configure.locator("forge-config-form");
+    // The command of the form is in the element after the form.
+    const command = form.locator("xpath=following-sibling::*[1]");
+    await expect(command).not.toContainText("--forge-option");
+
+    await form.getByLabel(TEST_PARAMETER_OPTION, { exact: true }).click();
+    await expect(command).toContainText(TEST_PARAMETER_OPTION_FLAG);
   });
 
   test("the command mounts a configuration file with many changed fields", async ({ page, browserName }) => {

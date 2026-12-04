@@ -4,10 +4,12 @@
 // `./index` is the library.
 //
 // `mount` shows the forms of a service in a container image: one form for the
-// environment variables (`process.publicEnvironment`), and one form for each
+// environment variables (`process.publicEnvironment`), one form for the
+// command line options (`process.publicOptions`), and one form for each
 // configuration file (`process.publicConfig`). After each change, the host
 // element gets a `forge-command` event. Its `detail` is a `podman run` command
-// that sets each value which is different from the value in the image. If more
+// that sets each value which is different from the value in the image. A
+// changed option becomes a `--forge-option` flag. If more
 // than `fieldLimit` fields of a file change, the command mounts the file at
 // `/config` in place of the `--forge-set` flags, and the form gives a link to
 // download the file.
@@ -18,11 +20,16 @@
 import type { JsonSchema } from "@jsonforms/core";
 import { mountDeploymentForm, setTheme } from "./index";
 
-interface Variable {
+interface Field {
   type: "string" | "integer" | "boolean";
   default: unknown;
   description: string | null;
   enum: string[] | null;
+  minimum?: number | null;
+  maximum?: number | null;
+}
+
+interface Variable extends Field {
   flag: string | null;
 }
 
@@ -36,6 +43,7 @@ export interface Inputs {
   image: string;
   environment: Record<string, Variable>;
   config: Record<string, ConfigFile>;
+  options: Record<string, Field>;
 }
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -111,49 +119,62 @@ export const fileContent = (format: "json" | "toml" | "yaml", value: unknown): s
     ? `${tomlTable(value).join("\n").trimStart()}\n`
     : `${JSON.stringify(value, null, 2)}\n`;
 
-const variableSchema = (variables: Record<string, Variable>): JsonSchema => ({
+const fieldSchema = (fields: Record<string, Field>): JsonSchema => ({
   type: "object",
   properties: Object.fromEntries(
-    Object.entries(variables).map(([name, variable]) => [
+    Object.entries(fields).map(([name, field]) => [
       name,
       {
-        type: variable.type,
+        type: field.type,
         title: name,
-        ...(variable.description ? { description: variable.description } : {}),
-        ...(variable.enum ? { enum: variable.enum } : {}),
+        ...(field.description ? { description: field.description } : {}),
+        ...(field.enum ? { enum: field.enum } : {}),
+        ...(field.minimum != null ? { minimum: field.minimum } : {}),
+        ...(field.maximum != null ? { maximum: field.maximum } : {}),
       },
     ]),
   ),
 });
 
-const variableDefaults = (variables: Record<string, Variable>): Record<string, unknown> =>
+const fieldDefaults = (fields: Record<string, Field>): Record<string, unknown> =>
   Object.fromEntries(
-    Object.entries(variables)
-      .filter(([, variable]) => variable.default !== null)
-      .map(([name, variable]) => [name, variable.default]),
+    Object.entries(fields)
+      .filter(([, field]) => field.default !== null)
+      .map(([name, field]) => [name, field.default]),
   );
 
-export function command(inputs: Inputs, environment: Record<string, unknown>, config: Record<string, unknown>): string {
-  const defaults = variableDefaults(inputs.environment);
-  const options: string[] = [];
+export function command(
+  inputs: Inputs,
+  environment: Record<string, unknown>,
+  config: Record<string, unknown>,
+  options: Record<string, unknown>,
+): string {
+  const defaults = fieldDefaults(inputs.environment);
+  const optionDefaults = fieldDefaults(inputs.options);
+  const podmanOptions: string[] = [];
   const flags: string[] = [];
   for (const [name, variable] of Object.entries(inputs.environment)) {
     const value = environment[name];
     if (value === undefined || value === null || value === defaults[name]) continue;
     const assignment = `=${String(value)}`;
     if (variable.flag) flags.push(shellQuote(variable.flag + assignment));
-    else options.push(`-e ${shellQuote(name + assignment)}`);
+    else podmanOptions.push(`-e ${shellQuote(name + assignment)}`);
+  }
+  for (const name of Object.keys(inputs.options)) {
+    const value = options[name];
+    if (value === undefined || value === null || value === optionDefaults[name]) continue;
+    flags.push(`--forge-option ${shellQuote(`${name}=${String(value)}`)}`);
   }
   for (const [path, file] of Object.entries(inputs.config)) {
     if (isMounted(file, config[path])) {
-      options.push(`-v ${shellQuote(`./${baseName(path)}:/config/${path}:ro,z`)}`);
+      podmanOptions.push(`-v ${shellQuote(`./${baseName(path)}:/config/${path}:ro,z`)}`);
       continue;
     }
     for (const [field, value] of changedFileFields(file, config[path])) {
       flags.push(`--forge-set ${shellQuote(`${path}:${field.map(pathKey).join(".")}=${JSON.stringify(value)}`)}`);
     }
   }
-  return ["podman run", ...options, inputs.image, ...flags].join(" ");
+  return ["podman run", ...podmanOptions, inputs.image, ...flags].join(" ");
 }
 
 const theme = (): "light" | "dark" =>
@@ -201,14 +222,15 @@ export function mount(host: HTMLElement, inputs: Inputs): () => void {
   const styleObserver = new MutationObserver(copyTheme);
   styleObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
 
-  let environment = variableDefaults(inputs.environment);
+  let environment = fieldDefaults(inputs.environment);
+  let options = fieldDefaults(inputs.options);
   const config: Record<string, unknown> = Object.fromEntries(
     Object.entries(inputs.config).map(([path, file]) => [path, clone(file.value)]),
   );
   const downloads: (() => void)[] = [];
   const emit = () => {
     downloads.forEach((update) => update());
-    host.dispatchEvent(new CustomEvent("forge-command", { detail: command(inputs, environment, config) }));
+    host.dispatchEvent(new CustomEvent("forge-command", { detail: command(inputs, environment, config, options) }));
   };
 
   const apps: { unmount(): void }[] = [];
@@ -248,11 +270,22 @@ export function mount(host: HTMLElement, inputs: Inputs): () => void {
 
   if (Object.keys(inputs.environment).length > 0) {
     section("Environment variables", {
-      schema: variableSchema(inputs.environment),
+      schema: fieldSchema(inputs.environment),
       value: clone(environment),
       baseline: environment,
       onChange: (data) => {
         environment = data as Record<string, unknown>;
+        emit();
+      },
+    });
+  }
+  if (Object.keys(inputs.options).length > 0) {
+    section("Command line options", {
+      schema: fieldSchema(inputs.options),
+      value: clone(options),
+      baseline: options,
+      onChange: (data) => {
+        options = data as Record<string, unknown>;
         emit();
       },
     });
