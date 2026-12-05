@@ -672,6 +672,10 @@ contains the library modules of these modules.
   `process.configModule.settings` item makes the fields of a file public: the
   _Run_ dialog shows a form of the fields, with the JSON Schema of the option,
   and makes a file to mount at `/config/<path>`.
+- `process.configModule.schemas.<path>` adds a JSON Schema of a file in
+  `process.configModule.settings`. The form shows the fields of this schema
+  that the options do not declare. If the options and the schema declare the
+  same field, the keywords of the option have priority.
 
 ```nix
 process.commandModule = {
@@ -689,8 +693,24 @@ process.configModule = {
   inputs = import ./_upstream/config-files.nix;
   modules = [ { settings.server.port = app.parameters.port; } ];
   settings."config.toml" = [ "settings" ];
+  schemas."config.toml" = lib.importJSON ./config.toml.schema.json;
 };
 ```
+
+If the program is in Go and decodes the file into a struct, the command
+`config-schema` of the development shell makes `<path>.schema.json` from the
+source code of the package, with
+[`invopop/jsonschema`](https://github.com/invopop/jsonschema). The
+descriptions come from the comments of the Go types and fields. Run it in the
+recipe directory, and put the command in a comment in the recipe:
+
+```bash
+# Add the generator to the Go package in <directory>. <type> is the struct of
+# the file. <tag> is the struct tag of the field names, for example `toml`.
+config-schema go <package> <path> <directory> <type> <tag>
+```
+
+The command downloads Go modules. Thus, no flake check makes the file again.
 
 `process.usageSpec` describes the command line of `process.command`, in the
 JSON format of [usage](https://usage.jdx.dev). The _Run_ dialog shows a form of

@@ -62,6 +62,9 @@ in
               }
             ];
             settings."config.toml" = [ "settings" ];
+            # Run `config-schema go alps config.toml cmd/alps Config toml` in this
+            # directory after an update of the package.
+            schemas."config.toml" = lib.importJSON ./config.toml.schema.json;
           };
           references.configFile = "https://git.sr.ht/~migadu/alps/tree/main/item/docs/CONFIGURATION.md";
           command = pkgs.alps;
