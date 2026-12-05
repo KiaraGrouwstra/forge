@@ -245,6 +245,7 @@ in
         --env GARAGE_DEFAULT_ACCESS_KEY=GKforgetest \
         --env GARAGE_DEFAULT_SECRET_KEY=forge-test-secret-key \
         --env GARAGE_DEFAULT_BUCKET=forge-bucket \
+        --env GARAGE_METRICS_TOKEN=forge-metrics-token \
         --volume "$config/garage.toml:/config/garage.toml:ro" \
         localhost/garage:latest \
         server --single-node --default-bucket
@@ -260,6 +261,14 @@ in
       grep '^{.*"level"' <<<"$logs"
       podman exec configured garage -c ${configFile} bucket list | grep forge-bucket
       podman exec configured garage -c ${configFile} key list | grep GKforgetest
+      # `GARAGE_METRICS_TOKEN` gives the token of `/metrics`.
+      metrics() {
+        podman exec configured bash -c 'exec 3<>/dev/tcp/127.0.0.1/${toString app.parameters.adminApiPort}
+          printf "GET /metrics HTTP/1.0\r\nAuthorization: Bearer %s\r\n\r\n" "$1" >&3
+          head -n 1 <&3' _ "$1"
+      }
+      metrics forge-metrics-token | grep " 200 "
+      metrics other-token | grep --invert-match " 200 "
       podman rm --force configured
     '';
   };
