@@ -10,6 +10,12 @@ from the command line definition in the source of a program.
       writes the spec of the Rust expression <command>, of type
       `clap::Command`, and stops the program.
 
+  usage-spec structopt <package> <program> <file> <line> <command> [<prepare>]
+      Rust programs that use structopt, or clap 2. The command adds a
+      function to <file>, and puts code before the first line of <file> that
+      contains <line>. The code writes the spec of the Rust expression
+      <command>, of type `structopt::clap::App`, and stops the program.
+
   usage-spec cobra <package> <program> <directory> <command> [<prepare>]
       Go programs that use cobra. The command adds the cobra integration of
       `usage` and a file in the Go package <directory>. The `init` function of
@@ -36,7 +42,7 @@ HELP
 [ "$#" -ge 1 ] || show_help
 kind=$1
 case $kind in
-clap) [ "$#" -eq 6 ] || [ "$#" -eq 7 ] || show_help ;;
+clap | structopt) [ "$#" -eq 6 ] || [ "$#" -eq 7 ] || show_help ;;
 cobra) [ "$#" -eq 5 ] || [ "$#" -eq 6 ] || show_help ;;
 flag) [ "$#" -eq 7 ] || [ "$#" -eq 8 ] || show_help ;;
 *) show_help ;;
@@ -73,6 +79,165 @@ clap)
   }
   mv "$work/patched" "$work/src/$file"
   build="cargo add clap_usage && cargo build --bin '$program' && USAGE_SPEC='$spec' ./target/debug/'$program'"
+  ;;
+structopt)
+  file=$4 line=$5 command=$6 prepare=${7:-}
+  awk -v line="$line" -v code="forge_usage_spec(&$command);" '
+      !done && index($0, line) { print code; done = 1 }
+      { print }
+      END { exit !done }
+    ' "$work/src/$file" >"$work/patched" || {
+    echo "No line with \"$line\" in $file" >&2
+    exit 1
+  }
+  mv "$work/patched" "$work/src/$file"
+  # clap 2 has no integration of usage. Thus, this function writes the spec
+  # from the fields of `App`.
+  cat >>"$work/src/$file" <<RUST
+
+/// Write the usage spec of \`app\` to the file \`\$USAGE_SPEC\` and stop the
+/// program. If the variable is not set, do nothing.
+fn forge_usage_spec(app: &structopt::clap::App<'_, '_>) {
+	use std::fmt::Write;
+	use structopt::clap::{App, AppSettings, ArgSettings};
+
+	fn text(out: &mut String, key: &str, value: Option<&str>) {
+		if let Some(value) = value {
+			write!(out, " {}={:?}", key, value.trim()).unwrap();
+		}
+	}
+
+	fn walk(app: &App<'_, '_>, out: &mut String, indent: &str) {
+		let p = &app.p;
+		// The names of the flags, for \`requires\`.
+		let mut names = std::collections::HashMap::new();
+		for (name, short, long) in p.flags.iter().map(|f| (f.b.name, f.s.short, f.s.long))
+			.chain(p.opts.iter().map(|o| (o.b.name, o.s.short, o.s.long)))
+		{
+			let flag = match (long, short) {
+				(Some(long), _) => format!("--{}", long),
+				(None, Some(short)) => format!("-{}", short),
+				(None, None) => continue,
+			};
+			names.insert(name, flag);
+		}
+		let flags = p.flags.iter().map(|f| (&f.b, &f.s, None));
+		let opts = p.opts.iter().map(|o| (&o.b, &o.s, Some(&o.v)));
+		for (b, s, v) in flags.chain(opts) {
+			let mut usage = Vec::new();
+			if let Some(short) = s.short {
+				usage.push(format!("-{}", short));
+			}
+			if let Some(long) = s.long {
+				usage.push(format!("--{}", long));
+			}
+			if let Some(v) = v {
+				let name = v.val_names.as_ref().and_then(|names| names.values().next().copied());
+				usage.push(format!("<{}>", name.unwrap_or(b.name)));
+			}
+			write!(out, "{}flag {:?}", indent, usage.join(" ")).unwrap();
+			text(out, "help", b.help);
+			text(out, "long_help", b.long_help);
+			if let Some(v) = v {
+				if let Some((env, _)) = v.env {
+					text(out, "env", Some(&env.to_string_lossy()));
+				}
+				if let Some(default) = v.default_val {
+					text(out, "default", Some(&default.to_string_lossy()));
+				}
+			}
+			if b.is_set(ArgSettings::Required) {
+				out.push_str(" required=#true");
+			}
+			if b.is_set(ArgSettings::Multiple) {
+				out.push_str(if v.is_some() { " var=#true" } else { " count=#true" });
+			}
+			if b.is_set(ArgSettings::Global) {
+				out.push_str(" global=#true");
+			}
+			if b.is_set(ArgSettings::Hidden) {
+				out.push_str(" hide=#true");
+			}
+			for (_, required) in b.requires.iter().flatten().filter(|(value, _)| value.is_none()) {
+				text(out, "requires", names.get(required).map(String::as_str));
+			}
+			match v.and_then(|v| v.possible_vals.as_ref()) {
+				Some(values) => writeln!(out, " {{\n{}    choices {}\n{}}}", indent,
+					values.iter().map(|value| format!("{:?}", value)).collect::<Vec<_>>().join(" "), indent).unwrap(),
+				None => out.push('\n'),
+			}
+		}
+		for positional in p.positionals.values() {
+			let (b, v) = (&positional.b, &positional.v);
+			let usage = if b.is_set(ArgSettings::Required) {
+				format!("<{}>", b.name)
+			} else {
+				format!("[{}]", b.name)
+			};
+			write!(out, "{}arg {:?}", indent, usage).unwrap();
+			text(out, "help", b.help);
+			text(out, "long_help", b.long_help);
+			if let Some((env, _)) = v.env {
+				text(out, "env", Some(&env.to_string_lossy()));
+			}
+			if let Some(default) = v.default_val {
+				text(out, "default", Some(&default.to_string_lossy()));
+			}
+			if b.is_set(ArgSettings::Multiple) {
+				out.push_str(" var=#true");
+			}
+			if b.is_set(ArgSettings::Hidden) {
+				out.push_str(" hide=#true");
+			}
+			match v.possible_vals.as_ref() {
+				Some(values) => writeln!(out, " {{\n{}    choices {}\n{}}}", indent,
+					values.iter().map(|value| format!("{:?}", value)).collect::<Vec<_>>().join(" "), indent).unwrap(),
+				None => out.push('\n'),
+			}
+		}
+		for command in &p.subcommands {
+			let meta = &command.p.meta;
+			write!(out, "{}cmd {:?}", indent, meta.name).unwrap();
+			text(out, "help", meta.about);
+			text(out, "long_help", meta.long_about);
+			if command.p.is_set(AppSettings::SubcommandRequired)
+				|| command.p.is_set(AppSettings::SubcommandRequiredElseHelp)
+			{
+				out.push_str(" subcommand_required=#true");
+			}
+			if command.p.is_set(AppSettings::Hidden) {
+				out.push_str(" hide=#true");
+			}
+			out.push_str(" {\n");
+			let inner = format!("{}    ", indent);
+			for (alias, _) in meta.aliases.iter().flatten() {
+				writeln!(out, "{}alias {:?}", inner, alias).unwrap();
+			}
+			walk(command, out, &inner);
+			writeln!(out, "{}}}", indent).unwrap();
+		}
+	}
+
+	let path = match std::env::var_os("USAGE_SPEC") {
+		Some(path) => path,
+		None => return,
+	};
+	let mut out = String::new();
+	writeln!(out, "bin {:?}", "$program").unwrap();
+	if let Some(about) = app.p.meta.about {
+		writeln!(out, "about {:?}", about.trim()).unwrap();
+	}
+	if app.p.is_set(AppSettings::SubcommandRequired)
+		|| app.p.is_set(AppSettings::SubcommandRequiredElseHelp)
+	{
+		out.push_str("subcommand_required #true\n");
+	}
+	walk(app, &mut out, "");
+	std::fs::write(path, out).expect("usage spec file");
+	std::process::exit(0);
+}
+RUST
+  build="cargo build --bin '$program' && USAGE_SPEC='$spec' ./target/debug/'$program'"
   ;;
 cobra)
   directory=$4 command=$5 prepare=${6:-}

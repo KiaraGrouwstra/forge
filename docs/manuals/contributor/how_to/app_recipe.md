@@ -723,13 +723,16 @@ replace these flags.
 
 Put the specification in KDL in `<program>.usage.kdl` in the recipe directory,
 and put the JSON in `<program>.usage.json`. If the program uses `clap`,
-`cobra` or the Go package `flag`, the command `usage-spec` of the development shell makes the two files
+`structopt`, `cobra` or the Go package `flag`, the command `usage-spec` of the development shell makes the two files
 from the source code of the package. Run it in the recipe directory:
 
 ```bash
 # clap: insert the generator before the first line of <file> that contains
 # <line>. <command> is an expression of type `clap::Command`.
 usage-spec clap <package> <program> <file> <line> <command>
+# structopt, or clap 2: the same as clap. <command> is an expression of type
+# `structopt::clap::App`, for example `Opt::clap()`.
+usage-spec structopt <package> <program> <file> <line> <command>
 # cobra: add the generator to the Go package in <directory>. <command> is the
 # root `*cobra.Command`.
 usage-spec cobra <package> <program> <directory> <command>
@@ -748,7 +751,7 @@ shows their values.
 An optional last argument is a script that prepares the source code before the
 build. Put the command in a comment in the recipe, so that a contributor can
 run it again after an update of the package. For a program that uses an other
-library, write the KDL file manually (see the recipe of `garage`). The flake
+library, write the KDL file manually. The flake
 check `usage-specs` makes sure that each JSON file agrees with its KDL file.
 Make the JSON file again after a change of the KDL file:
 
