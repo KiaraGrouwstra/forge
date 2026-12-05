@@ -191,24 +191,7 @@ in
           commandLine = "https://github.com/cdxgen/cdxgen/blob/v13.0.1/docs/CLI.md";
           environment = "https://github.com/cdxgen/cdxgen/blob/v13.0.1/docs/ENV.md";
         };
-        process.environment = {
-          CDXGEN_DEBUG_MODE = {
-            description = "Verbosity of the service logs.";
-            enum = [
-              "info"
-              "debug"
-              "verbose"
-            ];
-            default = "info";
-          };
-          # Disabled by default because it's time-consuming. See:
-          # https://github.com/cdxgen/cdxgen/blob/v13.0.1/README.md#resolving-licenses
-          FETCH_LICENSE = {
-            description = "Query public registries to resolve package licenses.";
-            type = "boolean";
-            default = false;
-          };
-        };
+        process.environment = lib.importJSON ./cdxgen.env.json;
         endpoints = {
           api = {
             port = app.parameters.port;

@@ -331,6 +331,42 @@ services = {
 };
 ```
 
+You can also write the variables that have a description in an
+[env-spec](https://varlock.dev/env-spec/overview/) file
+`<name>.env.schema` in the recipe directory. The comment lines above a
+variable are its description, and the value of the variable is its default.
+Use the decorator `@type` (`string`, `integer`, `boolean`, `port` or
+`enum(a, b)`) for the type and `@flag` for the flag:
+
+```bash
+# Verbosity of the service logs.
+# @type=enum(info, debug)
+LOG_LEVEL=info
+
+# Public URL of the service.
+# @flag=--base-url
+BASE_URL=
+```
+
+The command `env-spec` of the development shell writes `<name>.env.json`, the
+JSON of `process.environment`, next to each file that you give it. The flake
+check `env-specs` makes sure that each JSON file agrees with its env-spec file.
+Merge the values that Nix calculates into the variables of the JSON file:
+
+```bash
+env-spec <name>.env.schema
+```
+
+```nix
+process.environment = lib.mkMerge [
+  (lib.importJSON ./<name>.env.json)
+  {
+    DEBUG = "1";
+    BASE_URL.default = "http://localhost:${toString app.parameters.port}";
+  }
+];
+```
+
 Service user and state directory (persistent data directory) are automatically
 created and managed by Forge but can be customized using `process.user` and
 `process.stateDir` options if required.

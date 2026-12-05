@@ -127,11 +127,10 @@ in
             exec ${lib.getExe pkgs.ties} "$@"
           '';
 
-          environment.TIES_BASE_URL = {
-            description = "Public URL of this instance.";
-            default = "http://localhost:${toString app.parameters.port}";
-            flag = "--base-url";
-          };
+          environment = lib.mkMerge [
+            (lib.importJSON ./ties.env.json)
+            { TIES_BASE_URL.default = "http://localhost:${toString app.parameters.port}"; }
+          ];
           argv = [
             "start"
             "--database-url"

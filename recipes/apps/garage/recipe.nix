@@ -167,29 +167,7 @@ in
             ];
             settings."garage.toml" = [ "settings" ];
           };
-          environment = {
-            RUST_LOG = {
-              description = "Log filter of the service, for example `garage=debug`.";
-              default = "netapp=info,garage=info";
-            };
-            GARAGE_LOG_FORMAT = {
-              description = "Format of the service logs.";
-              enum = [
-                "text"
-                "json"
-              ];
-              default = "text";
-            };
-            GARAGE_DEFAULT_ACCESS_KEY = {
-              description = "ID of the default S3 API key (`defaultAccessKey`), with at least 8 characters.";
-            };
-            GARAGE_DEFAULT_SECRET_KEY = {
-              description = "Secret of the default S3 API key (`defaultAccessKey`), with at least 16 characters.";
-            };
-            GARAGE_DEFAULT_BUCKET = {
-              description = "Name of the default bucket (`defaultBucket`).";
-            };
-          };
+          environment = lib.importJSON ./garage.env.json;
           references = {
             commandLine = "https://garagehq.deuxfleurs.fr/documentation/reference-manual/configuration/";
             configFile = "https://garagehq.deuxfleurs.fr/documentation/reference-manual/configuration/";
