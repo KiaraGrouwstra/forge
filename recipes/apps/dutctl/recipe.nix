@@ -105,10 +105,99 @@ in
             appProtocol = "connect-rpc";
           };
         };
-        process.configData."dutagent/config.yaml" = {
-          source = ./dutagent-cfg-example.yaml;
-          path = "dutagent/config.yaml";
+        process.configModule = {
+          inputs = import ./_upstream/config-files.nix;
+          # The devices of the example configuration of the source.
+          modules = [
+            {
+              settings.devices = {
+                device1 = {
+                  desc = "Device 1";
+                  cmds.status = {
+                    desc = "Report status";
+                    uses = [
+                      {
+                        module = "dummy-status";
+                        passthrough = true;
+                      }
+                    ];
+                  };
+                };
+                device2 = {
+                  desc = "Device 2";
+                  cmds = {
+                    status = {
+                      desc = "Report status";
+                      uses = [
+                        {
+                          module = "dummy-status";
+                          args = [
+                            "foo"
+                            "bar"
+                          ];
+                        }
+                      ];
+                    };
+                    repeat = {
+                      desc = "Repeat input";
+                      uses = [
+                        {
+                          module = "dummy-repeat";
+                          passthrough = true;
+                        }
+                      ];
+                    };
+                  };
+                };
+                device3 = {
+                  desc = "Device 3";
+                  cmds = {
+                    status = {
+                      desc = "Report status";
+                      uses = [
+                        {
+                          module = "dummy-status";
+                          passthrough = true;
+                        }
+                      ];
+                    };
+                    file-transfer = {
+                      desc = "Transfer a file";
+                      args = [
+                        {
+                          name = "source-file";
+                          desc = "Source file path";
+                        }
+                        {
+                          name = "dest-file";
+                          desc = "Destination file path";
+                        }
+                      ];
+                      uses = [
+                        {
+                          module = "dummy-status";
+                          args = [
+                            "transferring"
+                            "\${source-file}"
+                          ];
+                        }
+                        {
+                          module = "dummy-ft";
+                          args = [
+                            "\${source-file}"
+                            "\${dest-file}"
+                          ];
+                        }
+                      ];
+                    };
+                  };
+                };
+              };
+            }
+          ];
+          settings."dutagent/config.yaml" = [ "settings" ];
         };
+        process.references.configFile = "https://github.com/BlindspotSoftware/dutctl/blob/main/docs/dutagent-config.md";
       };
 
       runtimes = {
@@ -144,6 +233,12 @@ in
       dutctl device1 status > status.out
       grep -q "Hello from dummy status module" status.out
       echo "PASS: device1 status"
+
+      # verify the commands of the configuration
+      dutctl list | grep device3
+      dutctl device3 | grep file-transfer
+      dutctl device3 file-transfer help | grep source-file
+      echo "PASS: device3 commands"
     '';
   };
 }
