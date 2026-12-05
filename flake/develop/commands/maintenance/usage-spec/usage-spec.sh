@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 show_help() {
   cat >&2 <<'HELP'
 Make `<program>.usage.kdl` and `<program>.usage.json` in the current directory
