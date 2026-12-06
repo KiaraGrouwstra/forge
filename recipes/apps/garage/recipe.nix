@@ -135,10 +135,6 @@ in
     services = {
       components.garage = {
         process = {
-          # Run `usage-spec structopt garage garage src/garage/main.rs
-          # 'let opt = Opt::from_clap(' 'Opt::clap()'` in this directory after
-          # an update of the package. The command writes the usage spec of the
-          # package.
           usageSpec = lib.importJSON ./garage.usage.json // {
             # The `flatten` of structopt replaces the `about` of the program
             # with the documentation of `Secrets`.

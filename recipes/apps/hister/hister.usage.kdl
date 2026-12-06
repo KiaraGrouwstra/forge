@@ -1,3 +1,4 @@
+// Made by `usage-spec cobra hister hister cmd rootCmd 'mkdir -p server/static/app && touch server/static/app/index.html'` from the source of hister 0.21.0.
 name hister
 bin hister
 version "v0.21.0"

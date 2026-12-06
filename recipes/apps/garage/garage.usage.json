@@ -3443,6 +3443,7 @@
     "sources": {},
     "files": []
   },
+  "version": "2.6.0",
   "usage": "",
   "complete": {},
   "about": "Structure for secret values or paths that are passed as CLI arguments or environment variables, instead of in the config file",

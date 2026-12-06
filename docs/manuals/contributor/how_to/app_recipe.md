@@ -702,7 +702,7 @@ If the program is in Go and decodes the file into a struct, the command
 source code of the package, with
 [`invopop/jsonschema`](https://github.com/invopop/jsonschema). The
 descriptions come from the comments of the Go types and fields. Run it in the
-recipe directory, and put the command in a comment in the recipe:
+recipe directory:
 
 ```bash
 # Add the generator to the Go package in <directory>. <type> is the struct of
@@ -711,6 +711,9 @@ config-schema go <package> <path> <directory> <type> <tag>
 ```
 
 The command downloads Go modules. Thus, no flake check makes the file again.
+The `$comment` of the schema records the command and the version of the
+package. After an update of the package, the flake check `spec-versions` fails
+and shows the command to run again.
 
 `process.usageSpec` describes the command line of `process.command`, in the
 JSON format of [usage](https://usage.jdx.dev). The _Run_ dialog shows a form of
@@ -749,9 +752,23 @@ flags of a Go program in `process.argv` with two dashes, so that the form
 shows their values.
 
 An optional last argument is a script that prepares the source code before the
-build. Put the command in a comment in the recipe, so that a contributor can
-run it again after an update of the package. For a program that uses an other
-library, write the KDL file manually. The flake
+build. The first line of the KDL file records the command and the version of
+the package. The `version` node has the version that `--version` of the
+program shows, or the version of the package if the program shows no
+version. After an
+update of the package, the flake check `spec-versions` fails and shows the
+command to run again.
+
+For a program that uses an other library, write the KDL file manually. Record
+the version of the source in a comment and in the `version` node:
+
+```text
+// Written from the source of <package> <version>.
+version "<version>"
+```
+
+After an update of the package, the flake check `spec-versions` fails. Compare
+the file with the source of the new version, and change the version. The flake
 check `usage-specs` makes sure that each JSON file agrees with its KDL file.
 Make the JSON file again after a change of the KDL file:
 

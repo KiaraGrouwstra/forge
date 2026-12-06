@@ -71,8 +71,6 @@ in
     services = {
       components.offen = {
         process.command = pkgs.offen;
-        # Run `usage-spec flag offen offen server/cmd/offen/cmdserve.go 'cmd.Parse(flags)' cmd serve` in this directory after an update of the
-        # package. The command writes the usage spec of the package.
         process.usageSpec = lib.importJSON ./offen.usage.json;
         process.argv = [ "serve" ];
         process.environment = {

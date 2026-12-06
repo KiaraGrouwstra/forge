@@ -17,6 +17,9 @@ The source is `.#pkgs.<package>.src` of the forge repository that contains the
 current directory. The program builds in `nix develop .#pkgs.<package>`, after
 the shell command <prepare> runs in the source, for example to make files that
 the build of the package makes.
+
+The `$comment` of the schema records the command and the version of the
+package, for the flake check `spec-versions`.
 HELP
   exit 1
 }
@@ -29,6 +32,17 @@ go) [ "$#" -eq 6 ] || [ "$#" -eq 7 ] || show_help ;;
 esac
 package=$2
 file=$3
+quote() {
+  if [[ $1 =~ ^[A-Za-z0-9_./:=,+-]+$ ]]; then
+    printf '%s' "$1"
+  else
+    printf "'%s'" "${1//\'/\'\\\'\'}"
+  fi
+}
+command_line=config-schema
+for argument in "$@"; do
+  command_line+=" $(quote "$argument")"
+done
 output=$PWD
 forge=$(git rev-parse --show-toplevel)
 
@@ -101,5 +115,9 @@ esac
 (cd "$work/src" && nix develop "$forge#pkgs.$package" --command bash -euo pipefail -c "$prepare
 $build")
 
-cp "$schema" "$output/$file.schema.json"
+# `$comment` records the command and the version of the package. The check
+# `spec-versions` of the flake compares the version with the package.
+version=$(nix eval --raw "$forge#pkgs.$package.version")
+jq --arg comment "Made by \`$command_line\` from the source of $package $version." \
+  '{"$comment": $comment} + del(."$comment")' "$schema" >"$output/$file.schema.json"
 echo "Wrote $output/$file.schema.json" >&2

@@ -246,6 +246,7 @@
     "sources": {},
     "files": []
   },
+  "version": "0.2.0",
   "usage": "Usage: beacondb [OPTIONS] <COMMAND>",
   "complete": {},
   "about": "Command line interface parser",

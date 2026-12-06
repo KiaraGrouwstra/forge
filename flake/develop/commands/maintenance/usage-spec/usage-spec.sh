@@ -35,6 +35,9 @@ The source is `.#pkgs.<package>.src` of the forge repository that contains the
 current directory. The program builds in `nix develop .#pkgs.<package>`, after
 the shell command <prepare> runs in the source, for example to make files that
 the build of the package makes.
+
+The first line of `<program>.usage.kdl` records the command and the version of
+the package, for the flake check `spec-versions`.
 HELP
   exit 1
 }
@@ -49,6 +52,17 @@ flag) [ "$#" -eq 7 ] || [ "$#" -eq 8 ] || show_help ;;
 esac
 package=$2
 program=$3
+quote() {
+  if [[ $1 =~ ^[A-Za-z0-9_./:=,+-]+$ ]]; then
+    printf '%s' "$1"
+  else
+    printf "'%s'" "${1//\'/\'\\\'\'}"
+  fi
+}
+command_line=usage-spec
+for argument in "$@"; do
+  command_line+=" $(quote "$argument")"
+done
 output=$PWD
 forge=$(git rev-parse --show-toplevel)
 
@@ -347,6 +361,17 @@ esac
 (cd "$work/src" && nix develop "$forge#pkgs.$package" --command bash -euo pipefail -c "$prepare
 $build")
 
-cp "$spec" "$output/$program.usage.kdl"
-usage generate json --file "$spec" >"$output/$program.usage.json"
+# The first line records the command and the version of the package. The
+# check `spec-versions` of the flake compares the version with the package.
+# The `version` of the spec is the version that `--version` of the program
+# shows. If the program does not set it, the spec gets the version of the
+# package.
+version=$(nix eval --raw "$forge#pkgs.$package.version")
+{
+  # shellcheck disable=SC2016 # The backticks are text.
+  printf '// Made by `%s` from the source of %s %s.\n' "$command_line" "$package" "$version"
+  grep --quiet '^version ' "$spec" || printf 'version "%s"\n' "$version"
+  cat "$spec"
+} >"$output/$program.usage.kdl"
+usage generate json --file "$output/$program.usage.kdl" >"$output/$program.usage.json"
 echo "Wrote $output/$program.usage.kdl and $output/$program.usage.json" >&2

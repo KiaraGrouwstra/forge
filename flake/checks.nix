@@ -147,6 +147,67 @@
                 ) schemas}
                 touch $out
               '';
+
+          # Each usage spec and JSON Schema of a recipe records the version of
+          # the package that it comes from: a `// ... from the source of
+          # <package> <version>.` comment in the KDL file, or the `$comment` of
+          # the JSON Schema. The check fails when the package has a different
+          # version, because the command line or the configuration file can
+          # be different.
+          spec-versions =
+            let
+              files = lib.filter (
+                file:
+                lib.hasSuffix ".usage.kdl" (toString file) || lib.hasSuffix ".schema.json" (toString file)
+              ) (lib.filesystem.listFilesRecursive ../recipes);
+
+              record =
+                file:
+                if lib.hasSuffix ".schema.json" (toString file) then
+                  (lib.importJSON file)."$comment" or ""
+                else
+                  lib.findFirst (lib.hasPrefix "//") "" (
+                    lib.filter (line: builtins.match ".*from the source of .*" line != null) (
+                      lib.splitString "\n" (builtins.readFile file)
+                    )
+                  );
+
+              problem =
+                file:
+                let
+                  name = lib.removePrefix (toString ../. + "/") (toString file);
+                  text = record file;
+                  source = builtins.match ".*from the source of ([^ ]+) ([^ ]+)\\." text;
+                  command = builtins.match ".*Made by `(.*)` from the source of.*" text;
+                  package = lib.elemAt source 0;
+                  recorded = lib.elemAt source 1;
+                  current = config.packages."pkgs.${package}".version or null;
+                  remedy =
+                    if command != null then
+                      "Run `${lib.head command}` in `${dirOf name}`."
+                    else
+                      "Compare the file with the source of ${package} ${current}, and change the version in the file.";
+                in
+                if source == null then
+                  [ "${name}: the file does not record the version of its package." ]
+                else if current == null then
+                  [ "${name}: the package `pkgs.${package}` does not exist." ]
+                else
+                  lib.optional (
+                    recorded != current
+                  ) "${name}: the file is from ${package} ${recorded}, but the package is ${package} ${current}. ${remedy}";
+
+              problems = lib.concatMap problem files;
+            in
+            pkgs.runCommand "spec-versions" { } (
+              if problems == [ ] then
+                "touch $out"
+              else
+                ''
+                  printf '%s\n' ${lib.escapeShellArgs problems} >&2
+                  exit 1
+                ''
+            );
         };
     };
 }

@@ -3,6 +3,8 @@
 // the command line is `src/goupile/server/goupile.cc` and
 // `src/goupile/server/admin.cc`. Without a command, Goupile runs the `serve`
 // command, which has the flags of the root command.
+// Written from the source of goupile 3.12.10.
+version "3.12.10"
 name "Goupile"
 bin "goupile"
 about "Design tool for secure forms"

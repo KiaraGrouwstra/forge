@@ -5,6 +5,7 @@
   gawk,
   gnutar,
   gzip,
+  jq,
   nix,
 }:
 
@@ -16,6 +17,7 @@
     gawk
     gnutar
     gzip
+    jq
     nix
   ];
   text = builtins.readFile ./config-schema.sh;

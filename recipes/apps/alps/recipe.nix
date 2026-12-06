@@ -62,14 +62,10 @@ in
               }
             ];
             settings."config.toml" = [ "settings" ];
-            # Run `config-schema go alps config.toml cmd/alps Config toml` in this
-            # directory after an update of the package.
             schemas."config.toml" = lib.importJSON ./config.toml.schema.json;
           };
           references.configFile = "https://git.sr.ht/~migadu/alps/tree/main/item/docs/CONFIGURATION.md";
           command = pkgs.alps;
-          # Run `usage-spec flag alps alps cmd/alps/main.go 'flag.Parse()' flag.CommandLine ''` in this directory after an update of the
-          # package. The command writes the usage spec of the package.
           usageSpec = lib.importJSON ./alps.usage.json;
           argv = [
             "--config"

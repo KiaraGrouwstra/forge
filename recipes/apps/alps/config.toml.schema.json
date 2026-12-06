@@ -1,4 +1,5 @@
 {
+  "$comment": "Made by `config-schema go alps config.toml cmd/alps Config toml` from the source of alps 1.",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "server": {

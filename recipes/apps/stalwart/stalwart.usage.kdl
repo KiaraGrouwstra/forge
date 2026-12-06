@@ -2,6 +2,8 @@
 // this file with `usage generate json --file stalwart.usage.kdl`. The source of
 // the command line is `crates/common/src/manager/boot.rs`. Stalwart ignores all
 // arguments when the `CONFIG_PATH` environment variable is set.
+// Written from the source of stalwart 1.2.0.
+version "1.2.0"
 name "Stalwart"
 bin "stalwart"
 about "Mail and collaboration server"

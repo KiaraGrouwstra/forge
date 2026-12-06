@@ -1,3 +1,5 @@
+// Made by `usage-spec structopt garage garage src/garage/main.rs 'let opt = Opt::from_clap(' 'Opt::clap()'` from the source of garage 2.6.0.
+version "2.6.0"
 bin "garage"
 about "Structure for secret values or paths that are passed as CLI arguments or environment variables, instead of in the config file"
 subcommand_required #true

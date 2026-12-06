@@ -1,3 +1,5 @@
+// Made by `usage-spec flag dutctl dutagent cmds/dutagent/dutagent.go 'fs.Parse(args[1:])' fs ''` from the source of dutctl 1.0.0-alpha.4-unstable-2026-09-29.
+version "1.0.0-alpha.4-unstable-2026-09-29"
 bin "dutagent"
 flag "-a <string>" help="Address and port to run the agent in the format: address:port" default="localhost:1024"
 flag "-c <string>" help="Path to DUT configuration file" default="dutctl.yaml"
