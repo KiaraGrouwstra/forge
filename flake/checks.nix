@@ -208,6 +208,58 @@
                   exit 1
                 ''
             );
+
+          # The UI writes a changed TOML file of `process.publicConfig` with
+          # `fileContent` of `ui/forms/forge-config-form.ts`. For each TOML file,
+          # the check writes the unchanged value with `fileContent`, and
+          # compares the data of the result with the data of the built file.
+          toml-writer =
+            let
+              files = lib.concatLists (
+                lib.mapAttrsToList (
+                  appName: app:
+                  lib.concatLists (
+                    lib.mapAttrsToList (
+                      componentName: component:
+                      lib.mapAttrsToList (path: file: {
+                        name = "${appName}/${componentName}/${path}";
+                        value = pkgs.writeText "value.json" (builtins.toJSON file.value);
+                        built = component.process.configData.${path}.source;
+                      }) (lib.filterAttrs (_: file: file.format == "toml") component.process.publicConfig)
+                    ) app.services.components
+                  )
+                ) (lib.filterAttrs (_: app: !app.broken && app.enable) config.forge.apps)
+              );
+            in
+            pkgs.runCommand "toml-writer"
+              {
+                nativeBuildInputs = [
+                  pkgs.esbuild
+                  pkgs.nodejs
+                  pkgs.python3
+                ];
+              }
+              ''
+                mkdir src
+                cp ${../ui/forms/forge-config-form.ts} src/forge-config-form.ts
+                # The check uses no function of the library of the forms.
+                echo 'export const mountDeploymentForm = () => {}; export const setTheme = () => {};' > src/index.ts
+                cat > src/write.ts <<'EOF'
+                import { readFileSync } from "node:fs";
+                import { fileContent } from "./forge-config-form";
+                process.stdout.write(fileContent("toml", JSON.parse(readFileSync(process.argv[2], "utf8"))));
+                EOF
+                esbuild --bundle --platform=node --format=esm --log-level=warning src/write.ts --outfile=write.mjs
+                ${lib.concatMapStrings (file: ''
+                  node write.mjs ${file.value} > written.toml
+                  if ! python3 -c 'import sys, tomllib; sys.exit(tomllib.load(open(sys.argv[1], "rb")) != tomllib.load(open(sys.argv[2], "rb")))' written.toml ${file.built}; then
+                    echo "${file.name}: the data of the file of \`fileContent\` is not the data of the built file." >&2
+                    diff -u ${file.built} written.toml >&2
+                    exit 1
+                  fi
+                '') files}
+                touch $out
+              '';
         };
     };
 }
