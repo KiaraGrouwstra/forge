@@ -95,10 +95,10 @@
     "module-schema": {
       "flake": false,
       "locked": {
-        "lastModified": 1796387563,
-        "narHash": "sha256-Sr7uJmtTGAF1N4pzWxqhqJvHB6fu73+LkQ4TiXoee28=",
+        "lastModified": 1796574477,
+        "narHash": "sha256-ndUcEfv6SQjms0/eTE8R4U/amlzpozAnbY33vFLZDaI=",
         "ref": "attrname-pattern-unicode",
-        "rev": "cf83d78eb6f8cf8b560271a1f0e4906f5a13f874",
+        "rev": "589353dd2e73f724ce183db78a16b36dd80303e8",
         "revCount": 203,
         "type": "git",
         "url": "https://git.fediversity.eu/kiara/module-schema"
