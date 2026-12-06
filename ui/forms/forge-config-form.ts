@@ -6,8 +6,12 @@
 // `mount` shows the forms of a service in a container image: one form for the
 // environment variables (`process.publicEnvironmentSchema`), one form for the
 // command line (`process.usageSpec`), and one form for each configuration file
-// (`process.publicConfig`). The form of the command line shows the flags of
-// the command that the default arguments (`process.argv`) select. After each
+// (`process.publicConfig`). The form of the command line is a JSON Schema
+// form of the flags, the arguments and the subcommands of the usage spec.
+// Each subcommand is a choice, with the flags and arguments of that
+// subcommand. The value of the form comes from the default arguments
+// (`process.argv`). If the usage spec does not accept `process.argv`, the
+// form does not show the command line. After each
 // change, the host element gets a `forge-command` event. Its `detail` has two
 // fields that set each value which is different from the value of the recipe:
 //
@@ -15,24 +19,16 @@
 //   a `-e` option. A changed configuration file is mounted at `/config`, and in
 //   the `podman` mode the form gives a link to download the file. The runner
 //   of the image gives its arguments to the service without change. Thus, a
-//   changed flag makes the command give all arguments after the image name.
+//   changed value of the command line makes the command give all arguments
+//   after the image name.
 // - `nixos`: the definitions for `forge.apps.<name>` of a NixOS configuration,
 //   or `""` if no value changed.
 //
 // The forms are in a shadow root. Thus, the styles of the host page (Bootstrap)
 // do not change the forms, and the styles of the forms do not change the host
 // page.
-import type { JsonSchema } from "@jsonforms/core";
+import type { JsonSchema, JsonSchema7 } from "@jsonforms/core";
 import { mountDeploymentForm, setTheme } from "./index";
-
-interface Field {
-  type: "string" | "integer" | "boolean";
-  default: unknown;
-  description: string | null;
-  enum: string[] | null;
-  minimum?: number | null;
-  maximum?: number | null;
-}
 
 interface ConfigFile {
   schema: JsonSchema;
@@ -42,6 +38,9 @@ interface ConfigFile {
   option: string[];
 }
 
+// The choices of a flag value or of a positional argument.
+type UsageChoices = { choices: string[] } | null;
+
 // A flag of a `usage` specification (`usage generate json`).
 interface UsageFlag {
   name: string;
@@ -50,12 +49,34 @@ interface UsageFlag {
   help?: string | null;
   hide?: boolean;
   global?: boolean;
-  arg?: { choices?: { choices: string[] } | null } | null;
+  // The flag can occur more than one time. Without `arg`, the value is the
+  // number of times.
+  count?: boolean;
+  var?: boolean;
+  default?: string[] | null;
+  arg?: { name?: string; choices?: UsageChoices } | null;
+}
+
+// A positional argument of a `usage` specification.
+interface UsageArg {
+  name: string;
+  help?: string | null;
+  hide?: boolean;
+  required?: boolean;
+  var?: boolean;
+  default?: string[] | null;
+  choices?: UsageChoices;
 }
 
 interface UsageCommand {
+  help?: string | null;
+  hide?: boolean;
+  aliases?: string[];
+  hidden_aliases?: string[];
   flags?: UsageFlag[];
+  args?: UsageArg[];
   subcommands?: Record<string, UsageCommand>;
+  subcommand_required?: boolean | null;
 }
 
 // `process.usageSpec` and the default arguments (`process.argv`).
@@ -100,91 +121,238 @@ const changedFields = (baseline: unknown, value: unknown, path: string[] = []): 
 const isMounted = (file: ConfigFile, value: unknown): boolean =>
   file.format !== null && changedFields(file.value, value).some(([field]) => field.length > 0);
 
-// The subcommands at the start of `argv`, the command that they select, and
-// the global flags of the commands before it.
-const selectCommand = (
-  command: UsageCommand,
-  argv: string[],
-): { path: string[]; command: UsageCommand; globalFlags: UsageFlag[] } => {
-  const path: string[] = [];
-  const globalFlags: UsageFlag[] = [];
-  for (const name of argv) {
-    const next = command.subcommands?.[name];
-    if (!next) break;
-    globalFlags.push(...(command.flags ?? []).filter((flag) => flag.global));
-    path.push(name);
-    command = next;
-  }
-  return { path, command, globalFlags };
-};
+// The value of a command line is an object for each command. The key of a
+// flag is its name (`--long` or `-s`), the key of a positional argument is
+// `<name>`, and the key `command` contains the subcommand as
+// `{ <name>: <value> }`. A flag without a value is `true`, or the number of
+// times if the flag can occur more than one time. A flag or an argument that
+// can occur more than one time has a list of values.
+type CommandValue = Record<string, unknown>;
+
+const subcommandKey = "command";
+// The tag of the subcommand form if the command has an optional subcommand
+// and the command line has no subcommand.
+const noSubcommand = "(none)";
 
 const flagName = (flag: UsageFlag): string => (flag.long.length > 0 ? `--${flag.long[0]}` : `-${flag.short[0]}`);
 
-// The flags of the selected command, then the global flags of the commands
-// before it.
-const cliFlags = (cli: Cli): UsageFlag[] => {
-  const { command, globalFlags } = selectCommand(cli.spec.cmd, cli.argv);
-  const flags = command.flags ?? [];
-  return [...flags, ...globalFlags.filter((flag) => !flags.some((other) => other.name === flag.name))]
-    .filter((flag) => !flag.hide);
-};
+const argName = (arg: UsageArg): string => `<${arg.name}>`;
 
-// The fields of the form of the command line. The name of a field is its flag.
-export const cliFields = (cli: Cli): Record<string, Field> =>
-  Object.fromEntries(
-    cliFlags(cli).map((flag) => [flagName(flag), {
-      type: flag.arg ? ("string" as const) : ("boolean" as const),
-      default: flag.arg ? null : false,
-      description: flag.help ?? null,
-      enum: flag.arg?.choices?.choices ?? null,
-    }]),
-  );
+const isEmpty = (value: unknown): boolean =>
+  value === undefined || value === null || value === false || value === "" || value === 0
+  || (Array.isArray(value) && value.length === 0);
 
-// The values of the flags in `args`, and the other arguments.
-const parseArguments = (flags: UsageFlag[], args: string[]): { values: Record<string, unknown>; rest: string[] } => {
-  const values: Record<string, unknown> = {};
-  const rest: string[] = [];
-  for (let index = 0; index < args.length; index++) {
-    const [name, inline] = args[index].startsWith("--") && args[index].includes("=")
-      ? [args[index].slice(0, args[index].indexOf("=")), args[index].slice(args[index].indexOf("=") + 1)]
-      : [args[index], undefined];
-    const flag = flags.find((flag) =>
-      flag.long.some((long) => name === `--${long}`) || flag.short.some((short) => name === `-${short}`)
-    );
-    if (!flag || (!flag.arg && inline !== undefined)) rest.push(args[index]);
-    else if (!flag.arg) values[flagName(flag)] = true;
-    else if (inline !== undefined) values[flagName(flag)] = inline;
-    else if (index + 1 < args.length) values[flagName(flag)] = args[++index];
-    else rest.push(args[index]);
+// The value without the flags and arguments that have no value.
+const normalCommand = (value: unknown): CommandValue => {
+  if (!isObject(value)) return {};
+  const result: CommandValue = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (key === subcommandKey) {
+      const [name, sub] = isObject(item) ? Object.entries(item)[0] ?? [] : [];
+      if (name !== undefined && name !== noSubcommand) result[key] = { [name]: normalCommand(sub) };
+    } else if (Array.isArray(item)) {
+      const items = item.filter((element) => !isEmpty(element));
+      if (items.length > 0) result[key] = items;
+    } else if (!isEmpty(item)) result[key] = item;
   }
-  return { values, rest };
+  return result;
 };
 
-// A flag without a value has the value `false`, `null` or `""`.
-const setFlags = (values: Record<string, unknown>): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(values).filter(([, value]) => value !== false && value != null && value !== ""));
+const subcommandName = (command: UsageCommand, name: string): string | undefined =>
+  Object.entries(command.subcommands ?? {}).find(([key, sub]) =>
+    key === name || (sub.aliases ?? []).includes(name) || (sub.hidden_aliases ?? []).includes(name)
+  )?.[0];
 
-// The default values of the fields of the command line.
-export const cliValues = (cli: Cli): Record<string, unknown> => {
-  const { path } = selectCommand(cli.spec.cmd, cli.argv);
-  return { ...fieldDefaults(cliFields(cli)), ...parseArguments(cliFlags(cli), cli.argv.slice(path.length)).values };
+// The value of the arguments of a command line, and the problems of the
+// arguments. A global flag can occur after a subcommand. Its value is in the
+// value of the command that has the flag.
+export const parseCommandLine = (spec: UsageCommand, argv: string[]): { value: CommandValue; errors: string[] } => {
+  const value: CommandValue = {};
+  const errors: string[] = [];
+  const levels: { command: UsageCommand; value: CommandValue; args: number }[] = [
+    { command: spec, value, args: 0 },
+  ];
+  const findFlag = (name: string) => {
+    for (let index = levels.length - 1; index >= 0; index--) {
+      const level = levels[index];
+      const flag = (level.command.flags ?? []).find((flag) =>
+        (index === levels.length - 1 || flag.global)
+        && (flag.long.some((long) => name === `--${long}`) || flag.short.some((short) => name === `-${short}`))
+      );
+      if (flag) return { flag, level };
+    }
+    return undefined;
+  };
+  let positionalOnly = false;
+  for (let index = 0; index < argv.length; index++) {
+    const token = argv[index];
+    const level = levels[levels.length - 1];
+    if (!positionalOnly && token === "--") {
+      positionalOnly = true;
+      continue;
+    }
+    if (!positionalOnly && token.startsWith("-") && token !== "-") {
+      const split = token.indexOf("=");
+      const [name, inline] = token.startsWith("--") && split > 0
+        ? [token.slice(0, split), token.slice(split + 1)]
+        : !token.startsWith("--") && token.length > 2
+        ? [token.slice(0, 2), token.slice(2).replace(/^=/, "")]
+        : [token, undefined];
+      const found = findFlag(name);
+      if (!found || (!found.flag.arg && inline !== undefined)) {
+        errors.push(`unknown flag \`${token}\``);
+        continue;
+      }
+      const { flag, level: owner } = found;
+      const key = flagName(flag);
+      if (!flag.arg) {
+        owner.value[key] = flag.count ? Number(owner.value[key] ?? 0) + 1 : true;
+        continue;
+      }
+      const item = inline ?? argv[++index];
+      if (item === undefined) {
+        errors.push(`the flag \`${token}\` has no value`);
+      } else if (flag.var || flag.count) {
+        owner.value[key] = [...(owner.value[key] as string[] | undefined ?? []), item];
+      } else owner.value[key] = item;
+      continue;
+    }
+    const sub = positionalOnly || level.args > 0 ? undefined : subcommandName(level.command, token);
+    if (sub !== undefined) {
+      const subValue: CommandValue = {};
+      level.value[subcommandKey] = { [sub]: subValue };
+      levels.push({ command: level.command.subcommands![sub], value: subValue, args: 0 });
+      continue;
+    }
+    const args = level.command.args ?? [];
+    const arg = args[Math.min(level.args, args.length - 1)];
+    if (arg && (level.args < args.length || arg.var)) {
+      level.args++;
+      if (arg.var) level.value[argName(arg)] = [...(level.value[argName(arg)] as string[] | undefined ?? []), token];
+      else level.value[argName(arg)] = token;
+    } else errors.push(`unknown argument \`${token}\``);
+  }
+  for (const level of levels) {
+    for (const arg of level.command.args ?? []) {
+      if (arg.required && level.value[argName(arg)] === undefined) errors.push(`no value for \`${argName(arg)}\``);
+    }
+  }
+  const last = levels[levels.length - 1].command;
+  if (last.subcommand_required && Object.keys(last.subcommands ?? {}).length > 0) errors.push("no subcommand");
+  return { value, errors };
 };
 
-// The arguments that replace `argv`, or `null` if the flags did not change.
-// The other arguments of `argv` stay after the flags.
-export const cliArguments = (cli: Cli, values: Record<string, unknown>): string[] | null => {
-  const { path } = selectCommand(cli.spec.cmd, cli.argv);
-  const flags = cliFlags(cli);
-  const { rest } = parseArguments(flags, cli.argv.slice(path.length));
-  const set = setFlags(values);
-  if (JSON.stringify(set) === JSON.stringify(setFlags(cliValues(cli)))) return null;
-  const flagArguments = flags.flatMap((flag) => {
-    const value = set[flagName(flag)];
-    if (value === undefined) return [];
-    return flag.arg ? [flagName(flag), String(value)] : [flagName(flag)];
+// The arguments of a value of the command line. Each command has its flags,
+// then its positional arguments, then its subcommand.
+export const commandLineArguments = (spec: UsageCommand, value: CommandValue): string[] => {
+  const normal = normalCommand(value);
+  const flags = (spec.flags ?? []).flatMap((flag) => {
+    const item = normal[flagName(flag)];
+    if (item === undefined) return [];
+    if (!flag.arg) return typeof item === "number" ? Array(item).fill(flagName(flag)) : [flagName(flag)];
+    return (Array.isArray(item) ? item : [item]).flatMap((element) => [flagName(flag), String(element)]);
   });
-  return [...path, ...flagArguments, ...rest];
+  const args = (spec.args ?? []).flatMap((arg) => {
+    const item = normal[argName(arg)];
+    return item === undefined ? [] : (Array.isArray(item) ? item : [item]).map(String);
+  });
+  const [name, sub] = Object.entries((normal[subcommandKey] ?? {}) as CommandValue)[0] ?? [];
+  // `--` makes the parser read an argument that starts with `-` as an
+  // argument. After `--`, a subcommand is not possible.
+  const separator = name === undefined && args.some((arg) => arg.startsWith("-")) ? ["--"] : [];
+  return [
+    ...flags,
+    ...separator,
+    ...args,
+    ...(name === undefined ? [] : [name, ...commandLineArguments(spec.subcommands![name], sub as CommandValue)]),
+  ];
 };
+
+const choicesSchema = (choices?: UsageChoices): JsonSchema7 => (choices ? { enum: choices.choices } : {});
+
+const descriptionSchema = (help?: string | null): JsonSchema7 => (help ? { description: help } : {});
+
+// The default of a flag or an argument. The form shows the default as text.
+const defaultSchema = (item: { var?: boolean; default?: string[] | null }): JsonSchema7 =>
+  item.default && item.default.length > 0 ? { default: item.var ? item.default : item.default[0] } : {};
+
+const flagSchema = (flag: UsageFlag): JsonSchema7 => {
+  const common = { title: flagName(flag), ...descriptionSchema(flag.help) };
+  if (!flag.arg) return { ...common, type: flag.count ? "integer" : "boolean", ...(flag.count ? { minimum: 0 } : {}) };
+  const item: JsonSchema7 = { type: "string", ...choicesSchema(flag.arg.choices) };
+  return { ...common, ...defaultSchema(flag), ...(flag.var || flag.count ? { type: "array", items: item } : item) };
+};
+
+const argSchema = (arg: UsageArg): JsonSchema7 => {
+  const item: JsonSchema7 = { type: "string", ...choicesSchema(arg.choices) };
+  return {
+    title: argName(arg),
+    ...descriptionSchema(arg.help),
+    ...defaultSchema(arg),
+    ...(arg.var ? { type: "array", items: item } : item),
+  };
+};
+
+// The JSON Schema of the value of a command. The schema contains the hidden
+// flags, arguments, and subcommands only if `value` contains them.
+export const commandSchema = (command: UsageCommand, value: CommandValue = {}): JsonSchema7 => {
+  const flags = (command.flags ?? []).filter((flag) => !flag.hide || value[flagName(flag)] !== undefined);
+  const args = (command.args ?? []).filter((arg) => !arg.hide || value[argName(arg)] !== undefined);
+  const selected = isObject(value[subcommandKey]) ? Object.keys(value[subcommandKey])[0] : undefined;
+  const subcommands = Object.entries(command.subcommands ?? {}).filter(([name, sub]) => !sub.hide || name === selected);
+  const branch = (name: string, schema: JsonSchema7): JsonSchema7 => ({
+    type: "object",
+    properties: { [name]: schema },
+    required: [name],
+    additionalProperties: false,
+  });
+  const branches = subcommands.map(([name, sub]) =>
+    branch(name, {
+      ...commandSchema(sub, name === selected ? (value[subcommandKey] as CommandValue)[name] as CommandValue : {}),
+      title: name,
+      ...descriptionSchema(sub.help),
+    })
+  );
+  if (!command.subcommand_required && branches.length > 0) {
+    branches.unshift(branch(noSubcommand, { type: "object", title: noSubcommand, properties: {} }));
+  }
+  const subcommand: JsonSchema7[] = branches.length === 0
+    ? []
+    : branches.length === 1
+    ? [{ ...branches[0], title: "Subcommand" }]
+    : [{ type: "object", title: "Subcommand", oneOf: branches }];
+  return {
+    type: "object",
+    properties: {
+      ...Object.fromEntries(flags.map((flag) => [flagName(flag), flagSchema(flag)])),
+      ...Object.fromEntries(args.map((arg) => [argName(arg), argSchema(arg)])),
+      ...Object.fromEntries(subcommand.map((schema) => [subcommandKey, schema])),
+    },
+    required: [
+      ...args.filter((arg) => arg.required).map(argName),
+      ...(command.subcommand_required && subcommand.length > 0 ? [subcommandKey] : []),
+    ],
+    additionalProperties: false,
+  };
+};
+
+// The arguments that replace `argv`, or `null` if the value is the value of
+// `argv` or the parser does not accept `argv`.
+export const cliArguments = (cli: Cli, value: CommandValue): string[] | null => {
+  const parsed = parseCommandLine(cli.spec.cmd, cli.argv);
+  const baseline = normalCommand(parsed.value);
+  const changed = normalCommand(value);
+  return parsed.errors.length > 0 || JSON.stringify(sortKeys(baseline)) === JSON.stringify(sortKeys(changed))
+    ? null
+    : commandLineArguments(cli.spec.cmd, changed);
+};
+
+const sortKeys = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(sortKeys)
+    : isObject(value)
+    ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sortKeys(value[key])]))
+    : value;
 
 const baseName = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
@@ -228,23 +396,6 @@ export const fileContent = (format: "json" | "toml" | "yaml", value: unknown): s
     ? `${tomlTable(value).join("\n").trimStart()}\n`
     : `${JSON.stringify(value, null, 2)}\n`;
 
-const fieldSchema = (fields: Record<string, Field>): JsonSchema => ({
-  type: "object",
-  properties: Object.fromEntries(
-    Object.entries(fields).map(([name, field]) => [
-      name,
-      {
-        type: field.type,
-        title: name,
-        ...(field.description ? { description: field.description } : {}),
-        ...(field.enum ? { enum: field.enum } : {}),
-        ...(field.minimum != null ? { minimum: field.minimum } : {}),
-        ...(field.maximum != null ? { maximum: field.maximum } : {}),
-      },
-    ]),
-  ),
-});
-
 // The schema of the environment variables, with the name of each variable as
 // its title.
 const environmentSchema = (schema: JsonSchema): JsonSchema => ({
@@ -259,13 +410,6 @@ const schemaDefaults = (schema: JsonSchema): Record<string, unknown> =>
     Object.entries(schema.properties ?? {})
       .filter(([, property]) => property.default !== undefined && property.default !== null)
       .map(([name, property]) => [name, property.default]),
-  );
-
-const fieldDefaults = (fields: Record<string, Field>): Record<string, unknown> =>
-  Object.fromEntries(
-    Object.entries(fields)
-      .filter(([, field]) => field.default !== null)
-      .map(([name, field]) => [name, field.default]),
   );
 
 export function command(
@@ -407,8 +551,13 @@ export function mount(host: HTMLElement, inputs: Inputs): () => void {
   styleObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
 
   let environment = schemaDefaults(inputs.environment);
-  const optionFields = inputs.cli ? cliFields(inputs.cli) : {};
-  let options = inputs.cli ? cliValues(inputs.cli) : {};
+  // The form of the command line is only available if the parser accepts
+  // `argv`. The check `cli-parser` makes sure that the parser accepts the
+  // `argv` of each recipe.
+  const cli = inputs.cli && parseCommandLine(inputs.cli.spec.cmd, inputs.cli.argv).errors.length === 0
+    ? inputs.cli
+    : null;
+  let options = cli ? parseCommandLine(cli.spec.cmd, cli.argv).value : {};
   const config: Record<string, unknown> = Object.fromEntries(
     Object.entries(inputs.config).map(([path, file]) => [path, clone(file.value)]),
   );
@@ -471,9 +620,9 @@ export function mount(host: HTMLElement, inputs: Inputs): () => void {
       },
     });
   }
-  if (Object.keys(optionFields).length > 0) {
-    section("Command line options", {
-      schema: fieldSchema(optionFields),
+  if (cli) {
+    section("Command line", {
+      schema: commandSchema(cli.spec.cmd, options),
       value: clone(options),
       baseline: options,
       onChange: (data) => {

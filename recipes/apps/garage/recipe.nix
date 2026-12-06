@@ -44,7 +44,7 @@ in
       The container runs `garage server --single-node`, a cluster of one node that makes the layout of the cluster automatically.
       The arguments of the container replace `server --single-node`.
       To replace `garage.toml`, mount a file at `/config/garage.toml`.
-      In the configuration form of the service, you can change the environment variables, the fields of `garage.toml`, and the flags of `garage server`.
+      In the configuration form of the service, you can change the environment variables, the fields of `garage.toml`, and the command line, for example the flags of `garage server`.
       For example, this makes an S3 API key and a bucket at the start of the service:
 
       ```

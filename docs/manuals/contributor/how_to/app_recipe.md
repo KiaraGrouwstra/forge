@@ -716,11 +716,23 @@ package. After an update of the package, the flake check `spec-versions` fails
 and shows the command to run again.
 
 `process.usageSpec` describes the command line of `process.command`, in the
-JSON format of [usage](https://usage.jdx.dev). The _Run_ dialog shows a form of
-the flags of the subcommand in `process.argv`, and the image label `usage`
-shows the flags. usage has no type for the value of a flag: a flag without a
-value is a boolean field, a flag with `choices` is a selection, and other
-flags are text fields. The variables of `process.environment` must not have a
+JSON format of [usage](https://usage.jdx.dev). The image label `usage` shows
+the command line. The _Run_ dialog makes a JSON Schema form from the
+specification, with the value of `process.argv`:
+
+- A flag without a value is a boolean field. A `count` flag is a number.
+- A flag or an argument with `choices` is a selection. Other values are text
+  fields. usage has no other types.
+- A `var` flag or argument, which can occur more than one time, is a list.
+- The subcommands of a command are a selection. Each subcommand has the
+  fields of its flags, arguments and subcommands. If the command does not
+  require a subcommand, the selection has the item `(none)`.
+- Hidden flags, arguments and subcommands are not in the form, if
+  `process.argv` does not use them.
+
+The specification must accept `process.argv`. If the specification does not
+know a flag, an argument or a subcommand of `process.argv`, the flake check
+`cli-parser` fails. The variables of `process.environment` must not have a
 `flag` together with `process.usageSpec`, because the arguments of the form
 replace these flags.
 
@@ -742,8 +754,10 @@ usage-spec cobra <package> <program> <directory> <command>
 # Go `flag`: insert the generator before the first line of <file> that
 # contains <line>, normally the line that parses the flags. <flagset> is the
 # `*flag.FlagSet`, for example `flag.CommandLine`. <commands> is the list of
-# subcommands (separated by spaces) that have these flags, or ''.
-usage-spec flag <package> <program> <file> <line> <flagset> <commands>
+# subcommands (separated by spaces) that have these flags, or ''. Give more
+# groups of <file> <line> <flagset> <commands> if the program parses the flags
+# of its subcommands in different flag sets.
+usage-spec flag <package> <program> <file> <line> <flagset> <commands>...
 ```
 
 The usage specification has long flags with two dashes, for example

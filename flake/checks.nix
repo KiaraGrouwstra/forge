@@ -258,6 +258,75 @@
                 '') files}
                 touch $out
               '';
+
+          # The UI makes the form of the command line of a service from
+          # `process.usageSpec`, and sets the value of the form from
+          # `process.argv` with `parseCommandLine` of
+          # `ui/forms/forge-config-form.ts`. For each service with a usage
+          # spec, the check makes sure that the parser accepts `argv`, and that
+          # the arguments that the form writes for the unchanged value have the
+          # same value.
+          cli-parser =
+            let
+              clis = lib.concatLists (
+                lib.mapAttrsToList (
+                  appName: app:
+                  lib.mapAttrsToList
+                    (componentName: component: {
+                      name = "${appName}/${componentName}";
+                      cli = pkgs.writeText "cli.json" (
+                        builtins.toJSON {
+                          spec = component.process.usageSpec;
+                          inherit (component.process) argv;
+                        }
+                      );
+                    })
+                    (
+                      lib.filterAttrs (_: component: component.process.usageSpec or null != null) app.services.components
+                    )
+                ) (lib.filterAttrs (_: app: !app.broken && app.enable) config.forge.apps)
+              );
+            in
+            pkgs.runCommand "cli-parser"
+              {
+                nativeBuildInputs = [
+                  pkgs.esbuild
+                  pkgs.nodejs
+                ];
+              }
+              ''
+                mkdir src
+                cp ${../ui/forms/forge-config-form.ts} src/forge-config-form.ts
+                # The check uses no function of the library of the forms.
+                echo 'export const mountDeploymentForm = () => {}; export const setTheme = () => {};' > src/index.ts
+                cat > src/parse.ts <<'EOF'
+                import { readFileSync } from "node:fs";
+                import { cliArguments, commandLineArguments, commandSchema, parseCommandLine } from "./forge-config-form";
+                const cli = JSON.parse(readFileSync(process.argv[2], "utf8"));
+                const parsed = parseCommandLine(cli.spec.cmd, cli.argv);
+                const args = commandLineArguments(cli.spec.cmd, parsed.value);
+                const problems = [
+                  ...parsed.errors.map((error) => `\`argv\`: ''${error}`),
+                  ...parseCommandLine(cli.spec.cmd, args).errors.map((error) => `''${JSON.stringify(args)}: ''${error}`),
+                ];
+                if (cliArguments({ spec: cli.spec, argv: args }, parsed.value) !== null) {
+                  problems.push(`the value of ''${JSON.stringify(args)} is not the value of \`argv\``);
+                }
+                commandSchema(cli.spec.cmd, parsed.value);
+                if (problems.length > 0) {
+                  console.error(problems.join("\n"));
+                  process.exit(1);
+                }
+                EOF
+                esbuild --bundle --platform=node --format=esm --log-level=warning src/parse.ts --outfile=parse.mjs
+                ${lib.concatMapStrings (cli: ''
+                  if ! node parse.mjs ${cli.cli}; then
+                    echo "${cli.name}: the form of the command line does not accept \`argv\`." >&2
+                    exit 1
+                  fi
+                '') clis}
+                touch $out
+              '';
         };
     };
 }
