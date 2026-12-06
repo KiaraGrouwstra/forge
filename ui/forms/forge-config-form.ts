@@ -6,17 +6,18 @@
 // `mount` shows the forms of a service in a container image: one form for the
 // environment variables (`process.publicEnvironmentSchema`), one form for the
 // command line (`process.usageSpec`), and one form for each configuration file
-// (`process.publicConfig`). After each change, the host element gets a
-// `forge-command` event. Its `detail` is a `podman run` command that sets each
-// value which is different from the value in the image:
+// (`process.publicConfig`). The form of the command line shows the flags of
+// the command that the default arguments (`process.argv`) select. After each
+// change, the host element gets a `forge-command` event. Its `detail` has two
+// fields that set each value which is different from the value of the recipe:
 //
-// - A changed environment variable becomes a `-e` option.
-// - A changed configuration file is mounted at `/config`, and the form gives a
-//   link to download the file.
-// - The runner of the image gives its arguments to the service without change.
-//   The form of the command line shows the flags of the command that the
-//   default arguments (`process.argv`) select. A changed flag makes the
-//   command give all arguments after the image name.
+// - `command`: a `podman run` command. A changed environment variable becomes
+//   a `-e` option. A changed configuration file is mounted at `/config`, and in
+//   the `podman` mode the form gives a link to download the file. The runner
+//   of the image gives its arguments to the service without change. Thus, a
+//   changed flag makes the command give all arguments after the image name.
+// - `nixos`: the definitions for `forge.apps.<name>` of a NixOS configuration,
+//   or `""` if no value changed.
 //
 // The forms are in a shadow root. Thus, the styles of the host page (Bootstrap)
 // do not change the forms, and the styles of the forms do not change the host
@@ -37,6 +38,8 @@ interface ConfigFile {
   schema: JsonSchema;
   value: unknown;
   format: "json" | "toml" | "yaml" | null;
+  // The path of the option of the file in `configModule`.
+  option: string[];
 }
 
 // A flag of a `usage` specification (`usage generate json`).
@@ -63,6 +66,11 @@ export interface Cli {
 
 export interface Inputs {
   image: string;
+  // The name of the service component.
+  component: string;
+  // `podman`: the forms show links to download the changed files. `nixos`:
+  // the forms show no links.
+  mode: "podman" | "nixos";
   // `process.publicEnvironmentSchema`.
   environment: JsonSchema;
   config: Record<string, ConfigFile>;
@@ -282,6 +290,77 @@ export function command(
   return ["podman run", ...podmanOptions, inputs.image, ...args.map(shellQuote)].join(" ");
 }
 
+const nixKeywords = new Set(["assert", "else", "if", "in", "inherit", "let", "or", "rec", "then", "with"]);
+
+const nixString = (input: string): string => `"${input.replace(/[\\"]/g, "\\$&").replace(/\$\{/g, "\\${")}"`;
+
+const nixKey = (key: string): string =>
+  /^[A-Za-z_][A-Za-z0-9_'-]*$/.test(key) && !nixKeywords.has(key) ? key : nixString(key);
+
+// The configuration files have no `null`. Thus, a field with the value `null`
+// is not in an attribute set.
+export const nixValue = (value: unknown): string => {
+  if (typeof value === "string") return nixString(value);
+  if (value == null) return "null";
+  if (Array.isArray(value)) return value.length === 0 ? "[ ]" : `[ ${value.map(nixValue).join(" ")} ]`;
+  if (isObject(value)) {
+    const items = Object.entries(value).filter(([, item]) => item != null);
+    return items.length === 0
+      ? "{ }"
+      : `{ ${items.map(([key, item]) => `${nixKey(key)} = ${nixValue(item)};`).join(" ")} }`;
+  }
+  return String(value);
+};
+
+// The fields of `value` that are different from `baseline`, as `[path, value]`.
+// The value of a definition cannot remove an attribute that a different
+// definition sets. Thus, if an attribute is removed, the result contains its
+// attribute set.
+const changedDefinitions = (baseline: unknown, value: unknown, path: string[] = []): [string[], unknown][] => {
+  if (isObject(baseline) && isObject(value)) {
+    if (Object.keys(baseline).some((key) => baseline[key] != null && value[key] == null)) return [[path, value]];
+    return Object.keys(value).flatMap((key) => changedDefinitions(baseline[key], value[key], [...path, key]));
+  }
+  return JSON.stringify(baseline ?? null) === JSON.stringify(value ?? null) ? [] : [[path, value ?? null]];
+};
+
+const nixDefinition = (path: string[], value: unknown): string =>
+  `${path.map(nixKey).join(".")} = lib.mkForce ${nixValue(value)};`;
+
+// The definitions for `forge.apps.<name>` that set each value which is
+// different from the value of the recipe, or `""` if no value changed. The
+// recipe sets the values too, hence `lib.mkForce`.
+export function nixosModule(
+  inputs: Inputs,
+  environment: Record<string, unknown>,
+  config: Record<string, unknown>,
+  options: Record<string, unknown>,
+): string {
+  const defaults = schemaDefaults(inputs.environment);
+  const lines: string[] = [];
+  for (const name of Object.keys(inputs.environment.properties ?? {})) {
+    const value = environment[name] ?? null;
+    if (value !== (defaults[name] ?? null)) lines.push(nixDefinition(["environment", name, "default"], value));
+  }
+  const args = inputs.cli ? cliArguments(inputs.cli, options) : null;
+  if (args !== null) lines.push(nixDefinition(["argv"], args));
+  const settings = Object.entries(inputs.config).flatMap(
+    ([path, file]) =>
+      changedDefinitions(file.value, config[path]).map(([field, value]) =>
+        nixDefinition([...file.option, ...field], value)
+      ),
+  );
+  if (settings.length > 0) {
+    lines.push("configModule.modules = [", "  {", ...settings.map((line) => `    ${line}`), "  }", "];");
+  }
+  if (lines.length === 0) return "";
+  return [
+    `services.components.${nixKey(inputs.component)}.process = {`,
+    ...lines.map((line) => `  ${line}`),
+    "};",
+  ].join("\n");
+}
+
 const theme = (): "light" | "dark" =>
   document.documentElement.getAttribute("data-bs-theme") === "dark" ? "dark" : "light";
 
@@ -336,7 +415,14 @@ export function mount(host: HTMLElement, inputs: Inputs): () => void {
   const downloads: (() => void)[] = [];
   const emit = () => {
     downloads.forEach((update) => update());
-    host.dispatchEvent(new CustomEvent("forge-command", { detail: command(inputs, environment, config, options) }));
+    host.dispatchEvent(
+      new CustomEvent("forge-command", {
+        detail: {
+          command: command(inputs, environment, config, options),
+          nixos: nixosModule(inputs, environment, config, options),
+        },
+      }),
+    );
   };
 
   const apps: { unmount(): void }[] = [];
@@ -406,7 +492,7 @@ export function mount(host: HTMLElement, inputs: Inputs): () => void {
         emit();
       },
     });
-    if (file.format !== null) download(path, { ...file, format: file.format });
+    if (inputs.mode === "podman" && file.format !== null) download(path, { ...file, format: file.format });
   }
 
   // `mountDeploymentForm` sets the theme from `data-theme`. The forge UI uses

@@ -28,8 +28,17 @@ type alias Model =
     , model_appsCategoryDropdownOpen : Bool
     , model_appsCategorySearchIndex : Int
     , model_isLocalhost : Bool
-    , -- The `podman run` command of the `forge-config-form` element of each container image.
-      model_containerCommands : Dict.Dict String String
+    , -- The output of each `forge-config-form` element, by the key of the element.
+      model_configForms : Dict.Dict String ConfigFormOutput
+    }
+
+
+{-| The `detail` of a `forge-command` event: a `podman run` command, and the
+definitions for `forge.apps.<name>` of a NixOS configuration.
+-}
+type alias ConfigFormOutput =
+    { command : String
+    , nixos : String
     }
 
 

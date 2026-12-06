@@ -52,6 +52,9 @@ test.describe("Run Modal and Hash State", () => {
       TEST_PARAMETER_VALUE,
     );
     await expect(configure).toContainText(TEST_PARAMETER_FLAG);
+    await expect(configure).toContainText(
+      `environment.${TEST_PARAMETER_VARIABLE}.default = lib.mkForce "${TEST_PARAMETER_VALUE}";`,
+    );
   });
 
   test("a changed command line option becomes its flag", async ({ page }) => {
@@ -85,6 +88,8 @@ test.describe("Run Modal and Hash State", () => {
     await form.getByLabel("First", { exact: true }).fill("new First");
     await expect(command).toContainText("-v ./words.toml:/config/words.toml:ro,z");
     await expect(download).toBeVisible();
+    await expect(configure).toContainText("configModule.modules");
+    await expect(configure).toContainText(`= lib.mkForce "new First";`);
 
     // eslint-disable-next-line playwright/no-conditional-in-test
     if (browserName !== "chromium") return;

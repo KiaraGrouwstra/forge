@@ -75,6 +75,7 @@ let
           );
           value = lib.getAttrFromPath path evaluation.config;
           inherit (config.configData.${target}) format;
+          option = path;
         }
       );
 in
@@ -145,9 +146,9 @@ in
           (lib.mapAttrs toPublic cfg.settings);
       description = ''
         Fields of each file in `configModule.settings`: `schema` is the JSON
-        Schema of the fields, `value` is the value in the built file, and
-        `format` is the format of the file. The attribute name is the path of
-        the file.
+        Schema of the fields, `value` is the value in the built file, `format`
+        is the format of the file, and `option` is the path of the option in
+        the config module. The attribute name is the path of the file.
       '';
     };
   };

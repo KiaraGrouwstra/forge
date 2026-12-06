@@ -410,15 +410,17 @@ viewPageAppRunContainerConfigureComponent model pageApp ( name, component ) =
                             []
                        )
                 )
-            , node "forge-config-form"
-                [ attribute "image" image
-                , attribute "environment" (Encode.encode 0 component.appComponent_publicEnvironmentSchema)
-                , attribute "config" (Encode.encode 0 component.appComponent_publicConfig)
-                , attribute "cli" (component.appComponent_cli |> Maybe.map (Encode.encode 0) |> Maybe.withDefault "null")
-                , on "forge-command" (Decode.map (Update_ContainerCommand image) (Decode.field "detail" Decode.string))
-                ]
-                []
-            , bashCodeBlock (Dict.get image model.model_containerCommands |> Maybe.withDefault ("podman run " ++ image))
+            , viewConfigForm { key = image, mode = "podman", image = image, name = name, component = component }
+            , bashCodeBlock (Dict.get image model.model_configForms |> Maybe.map .command |> Maybe.withDefault ("podman run " ++ image))
+            , case Dict.get image model.model_configForms |> Maybe.map .nixos |> Maybe.withDefault "" of
+                "" ->
+                    text ""
+
+                nixos ->
+                    div []
+                        [ p [ class "mb-1" ] [ text ("The same values in forge.apps." ++ pageApp.pageApp_app.app_name ++ " of a NixOS configuration:") ]
+                        , nixCodeBlock nixos
+                        ]
             ]
     , if List.isEmpty configFiles then
         text ""
@@ -571,3 +573,27 @@ showForgeInputFlakesLatest model =
         [ model.model_config.config_repository
         , "/master"
         ]
+
+
+{-| The `forge-config-form` element of a service component. The key of the
+element is the key of its output in `model_configForms`.
+-}
+viewConfigForm : { key : String, mode : String, image : String, name : String, component : AppComponent } -> Html Update
+viewConfigForm { key, mode, image, name, component } =
+    node "forge-config-form"
+        [ attribute "image" image
+        , attribute "component" name
+        , attribute "mode" mode
+        , attribute "environment" (Encode.encode 0 component.appComponent_publicEnvironmentSchema)
+        , attribute "config" (Encode.encode 0 component.appComponent_publicConfig)
+        , attribute "cli" (component.appComponent_cli |> Maybe.map (Encode.encode 0) |> Maybe.withDefault "null")
+        , on "forge-command"
+            (Decode.field "detail"
+                (Decode.map2 ConfigFormOutput
+                    (Decode.field "command" Decode.string)
+                    (Decode.field "nixos" Decode.string)
+                )
+                |> Decode.map (Update_ConfigForm key)
+            )
+        ]
+        []

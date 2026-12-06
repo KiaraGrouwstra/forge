@@ -85,8 +85,8 @@ update upd modelInit =
             , File.Download.string filename "text/plain" content
             )
 
-        Update_ContainerCommand image command ->
-            ( { model | model_containerCommands = Dict.insert image command model.model_containerCommands }
+        Update_ConfigForm key output ->
+            ( { model | model_configForms = Dict.insert key output model.model_configForms }
             , Cmd.none
             )
 
