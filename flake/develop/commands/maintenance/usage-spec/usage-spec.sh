@@ -22,7 +22,7 @@ from the command line definition in the source of a program.
       that file writes the spec of the Go expression <command>, of type
       `*cobra.Command`, and stops the program.
 
-  usage-spec flag <package> <program> {<file> <line> <flagset> <commands>}... [<prepare>]
+  usage-spec flag [--subcommand-required] <package> <program> {<file> <line> <flagset> <commands>}... [<prepare>]
       Go programs that use the package `flag` of the standard library. For
       each group of 4 arguments, the command adds a file in the Go package of
       <file>, and puts code before the first line of <file> that contains
@@ -32,8 +32,12 @@ from the command line definition in the source of a program.
       for the flags of the program. The program gets <commands> as
       arguments. The spec contains the flags of all the groups. Use more
       groups when the program parses the flags of its subcommands in
-      different flag sets. The program builds in the directory of the first
-      <file>.
+      different flag sets. The program builds in the directory of the
+      first <file>. With `--subcommand-required`, the spec requires a
+      subcommand in the program and in each command above <commands>. Use
+      it when the program stops without a subcommand. The spec cannot get
+      this from the source, because the program gets its subcommand from
+      the arguments that are not flags.
 
 The source is `.#pkgs.<package>.src` of the forge repository that contains the
 current directory. The program builds in `nix develop .#pkgs.<package>`, after
@@ -47,15 +51,6 @@ HELP
 }
 
 [ "$#" -ge 1 ] || show_help
-kind=$1
-case $kind in
-clap | structopt) [ "$#" -eq 6 ] || [ "$#" -eq 7 ] || show_help ;;
-cobra) [ "$#" -eq 5 ] || [ "$#" -eq 6 ] || show_help ;;
-flag) [ "$#" -ge 7 ] && [ $((($# - 3) % 4)) -le 1 ] || show_help ;;
-*) show_help ;;
-esac
-package=$2
-program=$3
 quote() {
   if [[ $1 =~ ^[A-Za-z0-9_./:=,+-]+$ ]]; then
     printf '%s' "$1"
@@ -67,6 +62,20 @@ command_line=usage-spec
 for argument in "$@"; do
   command_line+=" $(quote "$argument")"
 done
+kind=$1
+subcommand_required=false
+if [ "$kind" = flag ] && [ "${2:-}" = --subcommand-required ]; then
+  subcommand_required=true
+  set -- "$kind" "${@:3}"
+fi
+case $kind in
+clap | structopt) [ "$#" -eq 6 ] || [ "$#" -eq 7 ] || show_help ;;
+cobra) [ "$#" -eq 5 ] || [ "$#" -eq 6 ] || show_help ;;
+flag) [ "$#" -ge 7 ] && [ $((($# - 3) % 4)) -le 1 ] || show_help ;;
+*) show_help ;;
+esac
+package=$2
+program=$3
 output=$PWD
 forge=$(git rev-parse --show-toplevel)
 
@@ -109,8 +118,12 @@ func forgeUsageSpec(set *flag.FlagSet, commands string) {
 	var spec strings.Builder
 	indent := ""
 	words := strings.Fields(commands)
-	for _, command := range words {
-		spec.WriteString(indent + "cmd " + strconv.Quote(command) + " {\n")
+	for i, command := range words {
+		spec.WriteString(indent + "cmd " + strconv.Quote(command))
+		if $subcommand_required && i < len(words)-1 {
+			spec.WriteString(" subcommand_required=#true")
+		}
+		spec.WriteString(" {\n")
 		indent += "    "
 	}
 	set.VisitAll(func(f *flag.Flag) {
@@ -354,6 +367,7 @@ flag)
   # The program builds in the directory of the first <file>.
   directory=$(dirname "${groups[0]}")
   runs=""
+  root="'bin \"$program\"'"
   for ((i = 0; i < ${#groups[@]}; i += 4)); do
     file=${groups[i]} line=${groups[i + 1]} flagset=${groups[i + 2]} commands=${groups[i + 3]}
     awk -v line="$line" -v code="forgeUsageSpec($flagset, \"$commands\")" '
@@ -367,6 +381,9 @@ flag)
     mv "$work/patched" "$work/src/$file"
     write_flag_spec "$(dirname "$file")" "$(awk '/^package / { print $2; exit }' "$work/src/$file")"
     runs+=" && USAGE_SPEC='$work/part$i.kdl' USAGE_SPEC_COMMANDS='$commands' '$work/$program' $commands"
+    if [ -n "$commands" ] && $subcommand_required; then
+      root="'bin \"$program\"' 'subcommand_required #true'"
+    fi
   done
   # Use the Go modules of the package, because the build of the package
   # replaces the directory `vendor` of the source with them.
@@ -375,7 +392,7 @@ flag)
     rm --recursive --force "$work/src/$mod_root/vendor"
     cp --recursive --no-preserve=mode "$modules" "$work/src/$mod_root/vendor"
   fi
-  build="cd '$directory' && go build -o '$work/$program' .$runs && { echo 'bin \"$program\"'; cat '$work'/part*.kdl; } >'$spec'"
+  build="cd '$directory' && go build -o '$work/$program' .$runs && { printf '%s\\n' $root; cat '$work'/part*.kdl; } >'$spec'"
   ;;
 esac
 

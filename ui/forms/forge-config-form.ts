@@ -294,7 +294,10 @@ const argSchema = (arg: UsageArg): JsonSchema7 => {
 };
 
 // The JSON Schema of the value of a command. The schema contains the hidden
-// flags, arguments, and subcommands only if `value` contains them.
+// flags, arguments, and subcommands only if `value` contains them. If `value`
+// has a subcommand, the schema requires a subcommand, also if the usage spec
+// does not. Thus, if `value` is the value of `argv`, the form cannot remove
+// the subcommand that the recipe runs.
 export const commandSchema = (command: UsageCommand, value: CommandValue = {}): JsonSchema7 => {
   const flags = (command.flags ?? []).filter((flag) => !flag.hide || value[flagName(flag)] !== undefined);
   const args = (command.args ?? []).filter((arg) => !arg.hide || value[argName(arg)] !== undefined);
@@ -313,7 +316,8 @@ export const commandSchema = (command: UsageCommand, value: CommandValue = {}): 
       ...descriptionSchema(sub.help),
     })
   );
-  if (!command.subcommand_required && branches.length > 0) {
+  const required = Boolean(command.subcommand_required) || selected !== undefined;
+  if (!required && branches.length > 0) {
     branches.unshift(branch(noSubcommand, { type: "object", title: noSubcommand, properties: {} }));
   }
   const subcommand: JsonSchema7[] = branches.length === 0
@@ -330,7 +334,7 @@ export const commandSchema = (command: UsageCommand, value: CommandValue = {}): 
     },
     required: [
       ...args.filter((arg) => arg.required).map(argName),
-      ...(command.subcommand_required && subcommand.length > 0 ? [subcommandKey] : []),
+      ...(required && subcommand.length > 0 ? [subcommandKey] : []),
     ],
     additionalProperties: false,
   };

@@ -726,7 +726,9 @@ specification, with the value of `process.argv`:
 - A `var` flag or argument, which can occur more than one time, is a list.
 - The subcommands of a command are a selection. Each subcommand has the
   fields of its flags, arguments and subcommands. If the command does not
-  require a subcommand, the selection has the item `(none)`.
+  require a subcommand, and `process.argv` does not give a subcommand of the
+  command, the selection has the item `(none)`. Thus, the form cannot remove
+  the subcommand that the recipe runs.
 - Hidden flags, arguments and subcommands are not in the form, if
   `process.argv` does not use them.
 
@@ -756,8 +758,10 @@ usage-spec cobra <package> <program> <directory> <command>
 # `*flag.FlagSet`, for example `flag.CommandLine`. <commands> is the list of
 # subcommands (separated by spaces) that have these flags, or ''. Give more
 # groups of <file> <line> <flagset> <commands> if the program parses the flags
-# of its subcommands in different flag sets.
-usage-spec flag <package> <program> <file> <line> <flagset> <commands>...
+# of its subcommands in different flag sets. Add `--subcommand-required` if
+# the program stops without a subcommand. Then the specification requires a
+# subcommand in each command above <commands>.
+usage-spec flag [--subcommand-required] <package> <program> <file> <line> <flagset> <commands>...
 ```
 
 The usage specification has long flags with two dashes, for example

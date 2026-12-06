@@ -1,6 +1,7 @@
-// Made by `usage-spec flag mox mox main.go 'flag.Usage = func()' flag.CommandLine '' main.go 'c.flag.Usage = c.Usage' c.flag serve` from the source of mox 0.0.17.
+// Made by `usage-spec flag --subcommand-required mox mox main.go 'flag.Usage = func()' flag.CommandLine '' main.go 'c.flag.Usage = c.Usage' c.flag serve` from the source of mox 0.0.17.
 version "0.0.17"
 bin "mox"
+subcommand_required #true
 flag "--checkconsistency" help="dangerous option for testing only, enables data checks that abort/panic when inconsistencies are found"
 flag "--config <string>" help="configuration file, other config files are looked up in the same directory, defaults to $MOXCONF with a fallback to mox.conf" default="config/mox.conf"
 flag "--cpuprof <string>" help="store cpu profile to file"
