@@ -303,5 +303,107 @@
         in
         if declaredParameters ? ${name} then convert value else value
       ) parameterStrings;
+
+    # The names of the subcommands of the usage spec `command` that the
+    # arguments `argv` select, for example `[ "server" ]`. The function reads
+    # `argv` as `parseCommandLine` of `ui/forms/forge-config-form.ts` does.
+    # The flake check `cli-parser` compares the two functions.
+    usageSubcommands =
+      command: argv:
+      let
+        orEmpty = empty: value: if value == null then empty else value;
+
+        subcommandName =
+          command: token:
+          let
+            subcommands = orEmpty { } (command.subcommands or null);
+          in
+          lib.findFirst (
+            name:
+            let
+              sub = subcommands.${name};
+            in
+            lib.elem token (
+              [ name ] ++ orEmpty [ ] (sub.aliases or null) ++ orEmpty [ ] (sub.hidden_aliases or null)
+            )
+          ) null (lib.attrNames subcommands);
+
+        # The flag of the innermost command, or a global flag of a command
+        # that contains it. `levels` starts with the innermost command.
+        findFlag =
+          levels: name:
+          lib.findFirst (flag: flag != null) null (
+            lib.imap0 (
+              index: level:
+              lib.findFirst (
+                flag:
+                (index == 0 || flag.global or false)
+                && (
+                  lib.any (long: name == "--${long}") (flag.long or [ ])
+                  || lib.any (short: name == "-${short}") (flag.short or [ ])
+                )
+              ) null (orEmpty [ ] (level.command.flags or null))
+            ) levels
+          );
+
+        step =
+          state: token:
+          let
+            level = lib.head state.levels;
+            long = lib.hasPrefix "--" token;
+            split = builtins.match "(--[^=]+)=.*" token;
+            short = !long && lib.stringLength token > 2;
+            name =
+              if split != null then
+                lib.head split
+              else if short then
+                lib.substring 0 2 token
+              else
+                token;
+            flag = findFlag state.levels name;
+            args = orEmpty [ ] (level.command.args or null);
+            sub = if state.positional || level.args > 0 then null else subcommandName level.command token;
+          in
+          if state.skip then
+            state // { skip = false; }
+          else if !state.positional && token == "--" then
+            state // { positional = true; }
+          else if !state.positional && lib.hasPrefix "-" token && token != "-" then
+            # A flag with a value takes the next argument, if the value is not
+            # in the flag, as in `--name=value` or `-nvalue`.
+            state
+            // {
+              skip = flag != null && flag.arg or null != null && split == null && !short;
+            }
+          else if sub != null then
+            state
+            // {
+              levels = [
+                {
+                  command = level.command.subcommands.${sub};
+                  args = 0;
+                }
+              ]
+              ++ state.levels;
+              path = state.path ++ [ sub ];
+            }
+          else if
+            args != [ ] && (level.args < lib.length args || (lib.last args).var or false)
+          then
+            state // { levels = [ (level // { args = level.args + 1; }) ] ++ lib.tail state.levels; }
+          else
+            state;
+      in
+      (lib.foldl' step {
+        levels = [
+          {
+            inherit command;
+            args = 0;
+          }
+        ];
+        path = [ ];
+        skip = false;
+        positional = false;
+      } argv).path;
   };
 }

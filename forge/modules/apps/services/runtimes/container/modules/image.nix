@@ -12,6 +12,7 @@
   },
   pkgs,
   lib,
+  forge-lib,
   ...
 }:
 let
@@ -20,15 +21,6 @@ let
   );
 
   references = lib.filterAttrs (_: link: link != null) service.process.references;
-
-  # The subcommands of `process.usageSpec` at the start of `argv`, for example
-  # `[ "server" ]`.
-  helpCommand =
-    command: argv:
-    if argv != [ ] && command.subcommands or { } ? ${lib.head argv} then
-      [ (lib.head argv) ] ++ helpCommand command.subcommands.${lib.head argv} (lib.tail argv)
-    else
-      [ ];
 in
 {
   name = imageName;
@@ -113,7 +105,7 @@ in
       help = lib.concatStringsSep " " (
         [ "podman run --rm IMAGE" ]
         ++ lib.optionals (service.process.usageSpec != null) (
-          helpCommand service.process.usageSpec.cmd service.process.argv
+          forge-lib.usageSubcommands service.process.usageSpec.cmd service.process.argv
         )
         ++ [ "--help" ]
       );

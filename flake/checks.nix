@@ -1,5 +1,6 @@
 {
   lib,
+  self,
   ...
 }:
 
@@ -31,6 +32,8 @@
       ];
 
       isRunnable = t: (t.script or "") != "" && !(t.broken or false);
+
+      enabledApps = lib.filterAttrs (_: app: !app.broken && app.enable) config.forge.apps;
 
       hasAppTests =
         app:
@@ -226,7 +229,7 @@
                       }) (lib.filterAttrs (_: file: file.format == "toml") component.process.publicConfig)
                     ) app.services.components
                   )
-                ) (lib.filterAttrs (_: app: !app.broken && app.enable) config.forge.apps)
+                ) enabledApps
               );
             in
             pkgs.runCommand "toml-writer"
@@ -265,7 +268,10 @@
           # `ui/forms/forge-config-form.ts`. For each service with a usage
           # spec, the check makes sure that the parser accepts `argv`, and that
           # the arguments that the form writes for the unchanged value have the
-          # same value.
+          # same value. The label `help` of a container image gets the
+          # subcommands of `argv` from `usageSubcommands` of the forge library.
+          # The check makes sure that the parser gets the same subcommands, for
+          # `argv` of each service and for the arguments in `cases`.
           cli-parser =
             let
               clis = lib.concatLists (
@@ -278,15 +284,72 @@
                         builtins.toJSON {
                           spec = component.process.usageSpec;
                           inherit (component.process) argv;
+                          subcommands = self.lib.usageSubcommands component.process.usageSpec.cmd component.process.argv;
                         }
                       );
                     })
                     (
                       lib.filterAttrs (_: component: component.process.usageSpec or null != null) app.services.components
                     )
-                ) (lib.filterAttrs (_: app: !app.broken && app.enable) config.forge.apps)
+                ) enabledApps
+              );
+
+              flag = long: short: arg: global: {
+                long = [ long ];
+                short = lib.optional (short != null) short;
+                arg = if arg then { name = long; } else null;
+                inherit global;
+              };
+              arg = name: var: {
+                inherit name var;
+                required = false;
+              };
+              spec.cmd = {
+                flags = [
+                  (flag "config" "c" true true)
+                  (flag "verbose" "v" false false)
+                ];
+                args = [ ];
+                subcommands = {
+                  serve = {
+                    aliases = [ "s" ];
+                    flags = [ (flag "port" null true false) ];
+                    args = [ (arg "dir" false) ];
+                    subcommands.now.hidden_aliases = [ "n" ];
+                  };
+                  run = {
+                    args = [ (arg "files" true) ];
+                    subcommands.now = { };
+                  };
+                };
+              };
+              # Arguments, and the subcommands that they select.
+              cases = [
+                [ [ "--config" "serve" "serve" ] [ "serve" ] ]
+                [ [ "-cserve" "serve" ] [ "serve" ] ]
+                [ [ "--config=serve" "-v" "s" "n" ] [ "serve" "now" ] ]
+                [ [ "-v" "serve" "--config" "now" "now" ] [ "serve" "now" ] ]
+                [ [ "serve" "--port" "now" "now" ] [ "serve" "now" ] ]
+                [ [ "serve" "dir" "now" ] [ "serve" ] ]
+                [ [ "run" "a" "b" "now" ] [ "run" ] ]
+                [ [ "--" "serve" ] [ ] ]
+                [ [ "-" "serve" ] [ "serve" ] ]
+              ];
+              wrongCases = lib.filter (
+                case: self.lib.usageSubcommands spec.cmd (lib.head case) != lib.last case
+              ) cases;
+              caseFile = pkgs.writeText "cases.json" (
+                builtins.toJSON (
+                  map (case: {
+                    inherit spec;
+                    argv = lib.head case;
+                    subcommands = lib.last case;
+                  }) cases
+                )
               );
             in
+            assert lib.assertMsg (wrongCases == [ ])
+              "cli-parser: `usageSubcommands` gives other subcommands for ${builtins.toJSON (map lib.head wrongCases)}.";
             pkgs.runCommand "cli-parser"
               {
                 nativeBuildInputs = [
@@ -302,10 +365,34 @@
                 cat > src/parse.ts <<'EOF'
                 import { readFileSync } from "node:fs";
                 import { cliArguments, commandLineArguments, commandSchema, parseCommandLine } from "./forge-config-form";
+                // The names of the subcommands in a value of the command line.
+                const subcommands = (value: unknown): string[] => {
+                  const sub = (value as Record<string, unknown> | undefined)?.command as Record<string, unknown> | undefined;
+                  if (sub === undefined) return [];
+                  const [name, subValue] = Object.entries(sub)[0];
+                  return [name, ...subcommands(subValue)];
+                };
+                const sameSubcommands = (cli: { argv: string[]; subcommands: string[] }, value: unknown): string[] => {
+                  const parsed = JSON.stringify(subcommands(value));
+                  return parsed === JSON.stringify(cli.subcommands) ? [] : [
+                    `''${JSON.stringify(cli.argv)}: the parser gives the subcommands ''${parsed}, but \`usageSubcommands\` gives ''${JSON.stringify(cli.subcommands)}`,
+                  ];
+                };
+                if (process.argv[2] === "--cases") {
+                  const problems = JSON.parse(readFileSync(process.argv[3], "utf8")).flatMap((cli: { spec: { cmd: never }; argv: string[]; subcommands: string[] }) =>
+                    sameSubcommands(cli, parseCommandLine(cli.spec.cmd, cli.argv).value)
+                  );
+                  if (problems.length > 0) {
+                    console.error(problems.join("\n"));
+                    process.exit(1);
+                  }
+                  process.exit(0);
+                }
                 const cli = JSON.parse(readFileSync(process.argv[2], "utf8"));
                 const parsed = parseCommandLine(cli.spec.cmd, cli.argv);
                 const args = commandLineArguments(cli.spec.cmd, parsed.value);
                 const problems = [
+                  ...sameSubcommands(cli, parsed.value),
                   ...parsed.errors.map((error) => `\`argv\`: ''${error}`),
                   ...parseCommandLine(cli.spec.cmd, args).errors.map((error) => `''${JSON.stringify(args)}: ''${error}`),
                 ];
@@ -319,6 +406,7 @@
                 }
                 EOF
                 esbuild --bundle --platform=node --format=esm --log-level=warning src/parse.ts --outfile=parse.mjs
+                node parse.mjs --cases ${caseFile}
                 ${lib.concatMapStrings (cli: ''
                   if ! node parse.mjs ${cli.cli}; then
                     echo "${cli.name}: the form of the command line does not accept \`argv\`." >&2
