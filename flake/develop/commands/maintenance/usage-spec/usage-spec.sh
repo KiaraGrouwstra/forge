@@ -22,14 +22,18 @@ from the command line definition in the source of a program.
       that file writes the spec of the Go expression <command>, of type
       `*cobra.Command`, and stops the program.
 
-  usage-spec flag <package> <program> <file> <line> <flagset> <commands> [<prepare>]
-      Go programs that use the package `flag` of the standard library. The
-      command adds a file in the Go package of <file>, and puts code before
-      the first line of <file> that contains <line>. The code writes the spec
-      of the flags of the Go expression <flagset>, of type `*flag.FlagSet`,
-      and stops the program. <commands> is the subcommand of <flagset>, as
-      words separated by spaces, or empty for the flags of the program. The
-      program gets <commands> as arguments.
+  usage-spec flag <package> <program> {<file> <line> <flagset> <commands>}... [<prepare>]
+      Go programs that use the package `flag` of the standard library. For
+      each group of 4 arguments, the command adds a file in the Go package of
+      <file>, and puts code before the first line of <file> that contains
+      <line>. The code writes the spec of the flags of the Go expression
+      <flagset>, of type `*flag.FlagSet`, and stops the program. <commands>
+      is the subcommand of <flagset>, as words separated by spaces, or empty
+      for the flags of the program. The program gets <commands> as
+      arguments. The spec contains the flags of all the groups. Use more
+      groups when the program parses the flags of its subcommands in
+      different flag sets. The program builds in the directory of the first
+      <file>.
 
 The source is `.#pkgs.<package>.src` of the forge repository that contains the
 current directory. The program builds in `nix develop .#pkgs.<package>`, after
@@ -47,7 +51,7 @@ kind=$1
 case $kind in
 clap | structopt) [ "$#" -eq 6 ] || [ "$#" -eq 7 ] || show_help ;;
 cobra) [ "$#" -eq 5 ] || [ "$#" -eq 6 ] || show_help ;;
-flag) [ "$#" -eq 7 ] || [ "$#" -eq 8 ] || show_help ;;
+flag) [ "$#" -ge 7 ] && [ $((($# - 3) % 4)) -le 1 ] || show_help ;;
 *) show_help ;;
 esac
 package=$2
@@ -78,6 +82,66 @@ else
   chmod --recursive u+w "$work/src"
 fi
 spec=$work/$program.usage.kdl
+
+# write_flag_spec <directory> <go package> adds the Go function
+# `forgeUsageSpec` to the Go package in <directory> of the source.
+write_flag_spec() {
+  # The package `flag` has no subcommands. Thus, the spec puts the flags in
+  # the subcommand <commands>.
+  cat >"$work/src/$1/zz_usage_spec.go" <<GO
+package $2
+
+import (
+	"flag"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// forgeUsageSpec writes the usage spec of the flags of set, in the
+// subcommand commands, to the file \$USAGE_SPEC and stops the program. If
+// \$USAGE_SPEC_COMMANDS is not commands, it does nothing.
+func forgeUsageSpec(set *flag.FlagSet, commands string) {
+	path := os.Getenv("USAGE_SPEC")
+	if path == "" || os.Getenv("USAGE_SPEC_COMMANDS") != commands {
+		return
+	}
+	var spec strings.Builder
+	indent := ""
+	words := strings.Fields(commands)
+	for _, command := range words {
+		spec.WriteString(indent + "cmd " + strconv.Quote(command) + " {\n")
+		indent += "    "
+	}
+	set.VisitAll(func(f *flag.Flag) {
+		// The package accepts one or two dashes. usage requires one dash
+		// for a name of one letter, and two dashes for other names.
+		usage := "--" + f.Name
+		if len(f.Name) == 1 {
+			usage = "-" + f.Name
+		}
+		// The value name is empty for a boolean flag.
+		value, help := flag.UnquoteUsage(f)
+		if value != "" {
+			usage += " <" + value + ">"
+		}
+		spec.WriteString(indent + "flag " + strconv.Quote(usage) + " help=" + strconv.Quote(help))
+		if value != "" && f.DefValue != "" {
+			spec.WriteString(" default=" + strconv.Quote(f.DefValue))
+		}
+		spec.WriteString("\n")
+	})
+	for range words {
+		indent = indent[4:]
+		spec.WriteString(indent + "}\n")
+	}
+	if err := os.WriteFile(path, []byte(spec.String()), 0o644); err != nil {
+		panic(err)
+	}
+	os.Exit(0)
+}
+GO
+}
 
 case $kind in
 clap)
@@ -279,74 +343,31 @@ GO
   build="go get github.com/jdx/usage/integrations/cobra && go mod tidy && go build -o '$work/$program' . && USAGE_SPEC='$spec' '$work/$program'"
   ;;
 flag)
-  file=$4 line=$5 flagset=$6 commands=$7 prepare=${8:-}
-  directory=$(dirname "$file")
-  go_package=$(awk '/^package / { print $2; exit }' "$work/src/$file")
-  awk -v line="$line" -v code="forgeUsageSpec($flagset)" '
-      !done && index($0, line) { print code; done = 1 }
-      { print }
-      END { exit !done }
-    ' "$work/src/$file" >"$work/patched" || {
-    echo "No line with \"$line\" in $file" >&2
-    exit 1
-  }
-  mv "$work/patched" "$work/src/$file"
-  # The package `flag` has no subcommands. Thus, the spec puts the flags in
-  # the subcommand <commands>.
-  cat >"$work/src/$directory/zz_usage_spec.go" <<GO
-package $go_package
-
-import (
-	"flag"
-	"os"
-	"strconv"
-	"strings"
-)
-
-// forgeUsageSpec writes the usage spec of the flags of set to the file
-// \$USAGE_SPEC and stops the program. If the variable is not set, it does
-// nothing.
-func forgeUsageSpec(set *flag.FlagSet) {
-	path := os.Getenv("USAGE_SPEC")
-	if path == "" {
-		return
-	}
-	var spec strings.Builder
-	spec.WriteString("bin " + strconv.Quote("$program") + "\n")
-	indent := ""
-	commands := strings.Fields("$commands")
-	for _, command := range commands {
-		spec.WriteString(indent + "cmd " + strconv.Quote(command) + " {\n")
-		indent += "    "
-	}
-	set.VisitAll(func(f *flag.Flag) {
-		// The package accepts one or two dashes. usage requires one dash
-		// for a name of one letter, and two dashes for other names.
-		usage := "--" + f.Name
-		if len(f.Name) == 1 {
-			usage = "-" + f.Name
-		}
-		// The value name is empty for a boolean flag.
-		value, help := flag.UnquoteUsage(f)
-		if value != "" {
-			usage += " <" + value + ">"
-		}
-		spec.WriteString(indent + "flag " + strconv.Quote(usage) + " help=" + strconv.Quote(help))
-		if value != "" && f.DefValue != "" {
-			spec.WriteString(" default=" + strconv.Quote(f.DefValue))
-		}
-		spec.WriteString("\n")
-	})
-	for range commands {
-		indent = indent[4:]
-		spec.WriteString(indent + "}\n")
-	}
-	if err := os.WriteFile(path, []byte(spec.String()), 0o644); err != nil {
-		panic(err)
-	}
-	os.Exit(0)
-}
-GO
+  shift 3
+  # The groups of 4 arguments. An odd argument at the end is <prepare>.
+  groups=()
+  while [ "$#" -ge 4 ]; do
+    groups+=("$1" "$2" "$3" "$4")
+    shift 4
+  done
+  prepare=${1:-}
+  # The program builds in the directory of the first <file>.
+  directory=$(dirname "${groups[0]}")
+  runs=""
+  for ((i = 0; i < ${#groups[@]}; i += 4)); do
+    file=${groups[i]} line=${groups[i + 1]} flagset=${groups[i + 2]} commands=${groups[i + 3]}
+    awk -v line="$line" -v code="forgeUsageSpec($flagset, \"$commands\")" '
+        !done && index($0, line) { print code; done = 1 }
+        { print }
+        END { exit !done }
+      ' "$work/src/$file" >"$work/patched" || {
+      echo "No line with \"$line\" in $file" >&2
+      exit 1
+    }
+    mv "$work/patched" "$work/src/$file"
+    write_flag_spec "$(dirname "$file")" "$(awk '/^package / { print $2; exit }' "$work/src/$file")"
+    runs+=" && USAGE_SPEC='$work/part$i.kdl' USAGE_SPEC_COMMANDS='$commands' '$work/$program' $commands"
+  done
   # Use the Go modules of the package, because the build of the package
   # replaces the directory `vendor` of the source with them.
   if modules=$(nix build "$forge#pkgs.$package.goModules" --no-link --print-out-paths 2>/dev/null); then
@@ -354,7 +375,7 @@ GO
     rm --recursive --force "$work/src/$mod_root/vendor"
     cp --recursive --no-preserve=mode "$modules" "$work/src/$mod_root/vendor"
   fi
-  build="cd '$directory' && go build -o '$work/$program' . && USAGE_SPEC='$spec' '$work/$program' $commands"
+  build="cd '$directory' && go build -o '$work/$program' .$runs && { echo 'bin \"$program\"'; cat '$work'/part*.kdl; } >'$spec'"
   ;;
 esac
 

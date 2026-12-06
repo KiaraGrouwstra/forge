@@ -1,4 +1,4 @@
-// Made by `usage-spec flag mox mox main.go 'flag.Usage = func()' flag.CommandLine ''` from the source of mox 0.0.17.
+// Made by `usage-spec flag mox mox main.go 'flag.Usage = func()' flag.CommandLine '' main.go 'c.flag.Usage = c.Usage' c.flag serve` from the source of mox 0.0.17.
 version "0.0.17"
 bin "mox"
 flag "--checkconsistency" help="dangerous option for testing only, enables data checks that abort/panic when inconsistencies are found"
@@ -8,3 +8,5 @@ flag "--loglevel <string>" help="if non-empty, this log level is set early in st
 flag "--memprof <string>" help="store mem profile to file"
 flag "--pedantic" help="protocol violations result in errors instead of accepting/working around them"
 flag "--trace <string>" help="store execution trace to file"
+cmd "serve" {
+}

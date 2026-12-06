@@ -3,8 +3,27 @@
   "bin": "mox",
   "cmd": {
     "full_cmd": [],
-    "usage": "[FLAGS]",
-    "subcommands": {},
+    "usage": "[FLAGS] [SUBCOMMAND]",
+    "subcommands": {
+      "serve": {
+        "full_cmd": [
+          "serve"
+        ],
+        "usage": "serve",
+        "subcommands": {},
+        "args": [],
+        "flags": [],
+        "mounts": [],
+        "unknown_flags": null,
+        "hide": false,
+        "args_override_self": true,
+        "name": "serve",
+        "aliases": [],
+        "hidden_aliases": [],
+        "examples": [],
+        "headings": []
+      }
+    },
     "args": [],
     "flags": [
       {
