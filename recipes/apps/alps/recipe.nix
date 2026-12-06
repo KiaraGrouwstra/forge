@@ -92,8 +92,7 @@ in
       # A file at `/config/config.toml` replaces the file of the image. The
       # default arguments expand `$XDG_CONFIG_HOME`.
       config=$(mktemp --directory)
-      podman run --rm --network none --entrypoint cat localhost/alps:latest ${configFile} |
-        sed 's/":${toString app.parameters.port}"/":1324"/' > "$config/config.toml"
+      sed 's/":${toString app.parameters.port}"/":1324"/' ${configFile} > "$config/config.toml"
       chmod a+r "$config/config.toml"
       podman run --detach --name configured --publish 1324:1324 \
         --volume "$config/config.toml:/config/config.toml:ro" localhost/alps:latest
