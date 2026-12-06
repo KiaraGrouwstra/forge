@@ -415,6 +415,76 @@
                 '') clis}
                 touch $out
               '';
+
+          # The UI makes the form of a configuration file of
+          # `process.publicConfig` from its JSON Schema `schema`. For each file
+          # with a `format`, the check makes sure that the data of the built
+          # file is valid for the schema.
+          config-schemas =
+            let
+              files = lib.concatLists (
+                lib.mapAttrsToList (
+                  appName: app:
+                  lib.concatLists (
+                    lib.mapAttrsToList (
+                      componentName: component:
+                      lib.mapAttrsToList (path: file: {
+                        name = "${appName}/${componentName}/${path}";
+                        schema = pkgs.writeText "schema.json" (builtins.toJSON file.schema);
+                        built = component.process.configData.${path}.source;
+                        inherit (file) format;
+                      }) (lib.filterAttrs (_: file: file.format != null) component.process.publicConfig)
+                    ) app.services.components
+                  )
+                ) enabledApps
+              );
+              validate = pkgs.writeText "validate.py" ''
+                import datetime, json, sys, tomllib
+                import jsonschema, yaml
+
+                name, schema, built, format = sys.argv[1:]
+
+                # TOML and YAML have dates and times. JSON has strings.
+                def plain(value):
+                    if isinstance(value, dict):
+                        return {key: plain(item) for key, item in value.items()}
+                    if isinstance(value, list):
+                        return [plain(item) for item in value]
+                    if isinstance(value, (datetime.date, datetime.time)):
+                        return value.isoformat()
+                    return value
+
+                with open(built, "rb") as file:
+                    data = {"json": json.load, "toml": tomllib.load, "yaml": yaml.safe_load}[format](file)
+                with open(schema) as file:
+                    schema = json.load(file)
+                errors = list(jsonschema.validators.validator_for(schema)(schema).iter_errors(plain(data)))
+                for error in errors:
+                    path = "/".join(str(part) for part in error.absolute_path)
+                    print(f"{name}: /{path}: {error.message}", file=sys.stderr)
+                sys.exit(1 if errors else 0)
+              '';
+            in
+            pkgs.runCommand "config-schemas"
+              {
+                nativeBuildInputs = [
+                  (pkgs.python3.withPackages (ps: [
+                    ps.jsonschema
+                    ps.pyyaml
+                  ]))
+                ];
+              }
+              ''
+                status=0
+                ${lib.concatMapStrings (file: ''
+                  python3 ${validate} ${lib.escapeShellArgs [ file.name ]} ${file.schema} ${file.built} ${file.format} || status=1
+                '') files}
+                if [ "$status" != 0 ]; then
+                  echo "The data of a built file is not valid for the JSON Schema of the file in \`process.publicConfig\`." >&2
+                  exit 1
+                fi
+                touch $out
+              '';
         };
     };
 }

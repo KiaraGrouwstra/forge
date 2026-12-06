@@ -64,14 +64,18 @@ let
       (
         let
           schema = module-schema.optionsToSchema { value = option; };
+          # `attrName` of `module-schema` accepts the keys that Nix code can
+          # write without quotes. A configuration file is data, so all strings
+          # are valid keys, for example `with`.
+          defs = lib.optionalAttrs (schema ? "$defs") {
+            "$defs" =
+              schema."$defs"
+              // lib.optionalAttrs (schema."$defs" ? attrName) { attrName.type = "string"; };
+          };
         in
         {
           schema = mergeSchemas (cfg.schemas.${target} or { }) (
-            schema.properties.value
-            // lib.intersectAttrs {
-              "$schema" = null;
-              "$defs" = null;
-            } schema
+            schema.properties.value // lib.intersectAttrs { "$schema" = null; } schema // defs
           );
           value = lib.getAttrFromPath path evaluation.config;
           inherit (config.configData.${target}) format;
