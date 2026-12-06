@@ -311,8 +311,8 @@ type alias AppComponent =
     , appComponent_environment : Dict String EnvironmentVariable
     , appComponent_configFiles : List AppConfigFile
     , appComponent_references : AppReferences
-    , -- `process.publicEnvironment` and `process.publicConfig` for the `forge-config-form` element.
-      appComponent_publicEnvironment : Decode.Value
+    , -- `process.publicEnvironmentSchema` and `process.publicConfig` for the `forge-config-form` element.
+      appComponent_publicEnvironmentSchema : Decode.Value
     , appComponent_publicConfig : Decode.Value
     , -- `process.usageSpec` and `process.argv` as `{ spec, argv }`, if the image gives its arguments to the service without change.
       appComponent_cli : Maybe Decode.Value
@@ -331,7 +331,7 @@ decodeAppComponent =
                 )
             )
         |> Decode.andMap (Decode.at [ "process", "references" ] decodeAppReferences)
-        |> Decode.andMap (Decode.at [ "process", "publicEnvironment" ] Decode.value)
+        |> Decode.andMap (Decode.at [ "process", "publicEnvironmentSchema" ] Decode.value)
         |> Decode.andMap (Decode.at [ "process", "publicConfig" ] Decode.value)
         |> Decode.andMap decodeAppComponentCli
 

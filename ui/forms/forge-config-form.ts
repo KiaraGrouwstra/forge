@@ -4,7 +4,7 @@
 // `./index` is the library.
 //
 // `mount` shows the forms of a service in a container image: one form for the
-// environment variables (`process.publicEnvironment`), one form for the
+// environment variables (`process.publicEnvironmentSchema`), one form for the
 // command line (`process.usageSpec`), and one form for each configuration file
 // (`process.publicConfig`). After each change, the host element gets a
 // `forge-command` event. Its `detail` is a `podman run` command that sets each
@@ -63,7 +63,8 @@ export interface Cli {
 
 export interface Inputs {
   image: string;
-  environment: Record<string, Field>;
+  // `process.publicEnvironmentSchema`.
+  environment: JsonSchema;
   config: Record<string, ConfigFile>;
   cli?: Cli | null;
 }
@@ -236,6 +237,22 @@ const fieldSchema = (fields: Record<string, Field>): JsonSchema => ({
   ),
 });
 
+// The schema of the environment variables, with the name of each variable as
+// its title.
+const environmentSchema = (schema: JsonSchema): JsonSchema => ({
+  ...schema,
+  properties: Object.fromEntries(
+    Object.entries(schema.properties ?? {}).map(([name, property]) => [name, { title: name, ...property }]),
+  ),
+});
+
+const schemaDefaults = (schema: JsonSchema): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(schema.properties ?? {})
+      .filter(([, property]) => property.default !== undefined && property.default !== null)
+      .map(([name, property]) => [name, property.default]),
+  );
+
 const fieldDefaults = (fields: Record<string, Field>): Record<string, unknown> =>
   Object.fromEntries(
     Object.entries(fields)
@@ -249,9 +266,9 @@ export function command(
   config: Record<string, unknown>,
   options: Record<string, unknown>,
 ): string {
-  const defaults = fieldDefaults(inputs.environment);
+  const defaults = schemaDefaults(inputs.environment);
   const podmanOptions: string[] = [];
-  for (const name of Object.keys(inputs.environment)) {
+  for (const name of Object.keys(inputs.environment.properties ?? {})) {
     const value = environment[name];
     if (value === undefined || value === null || value === defaults[name]) continue;
     podmanOptions.push(`-e ${shellQuote(`${name}=${String(value)}`)}`);
@@ -310,7 +327,7 @@ export function mount(host: HTMLElement, inputs: Inputs): () => void {
   const styleObserver = new MutationObserver(copyTheme);
   styleObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
 
-  let environment = fieldDefaults(inputs.environment);
+  let environment = schemaDefaults(inputs.environment);
   const optionFields = inputs.cli ? cliFields(inputs.cli) : {};
   let options = inputs.cli ? cliValues(inputs.cli) : {};
   const config: Record<string, unknown> = Object.fromEntries(
@@ -357,9 +374,9 @@ export function mount(host: HTMLElement, inputs: Inputs): () => void {
     });
   };
 
-  if (Object.keys(inputs.environment).length > 0) {
+  if (Object.keys(inputs.environment.properties ?? {}).length > 0) {
     section("Environment variables", {
-      schema: fieldSchema(inputs.environment),
+      schema: environmentSchema(inputs.environment),
       value: clone(environment),
       baseline: environment,
       onChange: (data) => {

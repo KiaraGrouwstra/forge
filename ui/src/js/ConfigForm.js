@@ -2,7 +2,7 @@
 // container image. The attributes are:
 //
 // - `image`: the reference of the image.
-// - `environment`: `process.publicEnvironment` as JSON.
+// - `environment`: `process.publicEnvironmentSchema` as JSON.
 // - `config`: `process.publicConfig` as JSON.
 // - `cli`: `{ spec, argv }` as JSON, with `process.usageSpec` and
 //   `process.argv`, or `null`. With `cli`, the form of the command line shows

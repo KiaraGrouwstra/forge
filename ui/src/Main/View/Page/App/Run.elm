@@ -412,7 +412,7 @@ viewPageAppRunContainerConfigureComponent model pageApp ( name, component ) =
                 )
             , node "forge-config-form"
                 [ attribute "image" image
-                , attribute "environment" (Encode.encode 0 component.appComponent_publicEnvironment)
+                , attribute "environment" (Encode.encode 0 component.appComponent_publicEnvironmentSchema)
                 , attribute "config" (Encode.encode 0 component.appComponent_publicConfig)
                 , attribute "cli" (component.appComponent_cli |> Maybe.map (Encode.encode 0) |> Maybe.withDefault "null")
                 , on "forge-command" (Decode.map (Update_ContainerCommand image) (Decode.field "detail" Decode.string))
