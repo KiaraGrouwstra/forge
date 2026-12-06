@@ -263,15 +263,14 @@
               '';
 
           # The UI makes the form of the command line of a service from
-          # `process.usageSpec`, and sets the value of the form from
-          # `process.argv` with `parseCommandLine` of
-          # `ui/forms/forge-config-form.ts`. For each service with a usage
-          # spec, the check makes sure that the parser accepts `argv`, and that
-          # the arguments that the form writes for the unchanged value have the
-          # same value. The label `help` of a container image gets the
-          # subcommands of `argv` from `usageSubcommands` of the forge library.
-          # The check makes sure that the parser gets the same subcommands, for
-          # `argv` of each service and for the arguments in `cases`.
+          # `process.usageSpec`, and gets the value of the form from
+          # `process.argvValue`. The form writes the arguments of a changed
+          # value with `commandLineArguments` of `ui/forms/forge-config-form.ts`.
+          # For each service with a usage spec, the check writes the arguments
+          # of `argvValue`, and makes sure that `parseCommandLine` of
+          # `forge/modules/usage.nix` gives the same value for these
+          # arguments. The check also makes sure that the parser gets the
+          # subcommands of the arguments in `cases`.
           cli-parser =
             let
               clis = lib.concatLists (
@@ -279,12 +278,11 @@
                   appName: app:
                   lib.mapAttrsToList
                     (componentName: component: {
-                      name = "${appName}/${componentName}";
+                      name = "${appName}-${componentName}";
                       cli = pkgs.writeText "cli.json" (
                         builtins.toJSON {
                           spec = component.process.usageSpec;
-                          inherit (component.process) argv;
-                          subcommands = self.lib.usageSubcommands component.process.usageSpec.cmd component.process.argv;
+                          value = component.process.argvValue;
                         }
                       );
                     })
@@ -325,94 +323,158 @@
               };
               # Arguments, and the subcommands that they select.
               cases = [
-                [ [ "--config" "serve" "serve" ] [ "serve" ] ]
-                [ [ "-cserve" "serve" ] [ "serve" ] ]
-                [ [ "--config=serve" "-v" "s" "n" ] [ "serve" "now" ] ]
-                [ [ "-v" "serve" "--config" "now" "now" ] [ "serve" "now" ] ]
-                [ [ "serve" "--port" "now" "now" ] [ "serve" "now" ] ]
-                [ [ "serve" "dir" "now" ] [ "serve" ] ]
-                [ [ "run" "a" "b" "now" ] [ "run" ] ]
-                [ [ "--" "serve" ] [ ] ]
-                [ [ "-" "serve" ] [ "serve" ] ]
+                [
+                  [
+                    "--config"
+                    "serve"
+                    "serve"
+                  ]
+                  [ "serve" ]
+                ]
+                [
+                  [
+                    "-cserve"
+                    "serve"
+                  ]
+                  [ "serve" ]
+                ]
+                [
+                  [
+                    "--config=serve"
+                    "-v"
+                    "s"
+                    "n"
+                  ]
+                  [
+                    "serve"
+                    "now"
+                  ]
+                ]
+                [
+                  [
+                    "-v"
+                    "serve"
+                    "--config"
+                    "now"
+                    "now"
+                  ]
+                  [
+                    "serve"
+                    "now"
+                  ]
+                ]
+                [
+                  [
+                    "serve"
+                    "--port"
+                    "now"
+                    "now"
+                  ]
+                  [
+                    "serve"
+                    "now"
+                  ]
+                ]
+                [
+                  [
+                    "serve"
+                    "dir"
+                    "now"
+                  ]
+                  [ "serve" ]
+                ]
+                [
+                  [
+                    "run"
+                    "a"
+                    "b"
+                    "now"
+                  ]
+                  [ "run" ]
+                ]
+                [
+                  [
+                    "--"
+                    "serve"
+                  ]
+                  [ ]
+                ]
+                [
+                  [
+                    "-"
+                    "serve"
+                  ]
+                  [ "serve" ]
+                ]
               ];
-              wrongCases = lib.filter (
-                case: self.lib.usageSubcommands spec.cmd (lib.head case) != lib.last case
-              ) cases;
-              caseFile = pkgs.writeText "cases.json" (
-                builtins.toJSON (
-                  map (case: {
-                    inherit spec;
-                    argv = lib.head case;
-                    subcommands = lib.last case;
-                  }) cases
-                )
-              );
+              subcommands = argv: self.lib.usageSubcommands (self.lib.parseCommandLine spec.cmd argv).value;
+              wrongCases = lib.filter (case: subcommands (lib.head case) != lib.last case) cases;
             in
             assert lib.assertMsg (wrongCases == [ ])
-              "cli-parser: `usageSubcommands` gives other subcommands for ${builtins.toJSON (map lib.head wrongCases)}.";
+              "cli-parser: the parser gives other subcommands for ${builtins.toJSON (map lib.head wrongCases)}.";
             pkgs.runCommand "cli-parser"
               {
                 nativeBuildInputs = [
                   pkgs.esbuild
+                  pkgs.nix
                   pkgs.nodejs
                 ];
               }
               ''
-                mkdir src
+                mkdir src written
                 cp ${../ui/forms/forge-config-form.ts} src/forge-config-form.ts
                 # The check uses no function of the library of the forms.
                 echo 'export const mountDeploymentForm = () => {}; export const setTheme = () => {};' > src/index.ts
-                cat > src/parse.ts <<'EOF'
+                cat > src/cli.ts <<'EOF'
                 import { readFileSync } from "node:fs";
-                import { cliArguments, commandLineArguments, commandSchema, parseCommandLine } from "./forge-config-form";
-                // The names of the subcommands in a value of the command line.
-                const subcommands = (value: unknown): string[] => {
-                  const sub = (value as Record<string, unknown> | undefined)?.command as Record<string, unknown> | undefined;
-                  if (sub === undefined) return [];
-                  const [name, subValue] = Object.entries(sub)[0];
-                  return [name, ...subcommands(subValue)];
-                };
-                const sameSubcommands = (cli: { argv: string[]; subcommands: string[] }, value: unknown): string[] => {
-                  const parsed = JSON.stringify(subcommands(value));
-                  return parsed === JSON.stringify(cli.subcommands) ? [] : [
-                    `''${JSON.stringify(cli.argv)}: the parser gives the subcommands ''${parsed}, but \`usageSubcommands\` gives ''${JSON.stringify(cli.subcommands)}`,
-                  ];
-                };
-                if (process.argv[2] === "--cases") {
-                  const problems = JSON.parse(readFileSync(process.argv[3], "utf8")).flatMap((cli: { spec: { cmd: never }; argv: string[]; subcommands: string[] }) =>
-                    sameSubcommands(cli, parseCommandLine(cli.spec.cmd, cli.argv).value)
-                  );
-                  if (problems.length > 0) {
-                    console.error(problems.join("\n"));
-                    process.exit(1);
-                  }
+                import { cliArguments, commandLineArguments, commandSchema } from "./forge-config-form";
+                const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+                // `write <cli>`: the arguments of the value.
+                if (process.argv[2] === "write") {
+                  const cli = read(process.argv[3]);
+                  commandSchema(cli.spec.cmd, cli.value);
+                  console.log(JSON.stringify({ ...cli, args: commandLineArguments(cli.spec.cmd, cli.value) }));
                   process.exit(0);
                 }
-                const cli = JSON.parse(readFileSync(process.argv[2], "utf8"));
-                const parsed = parseCommandLine(cli.spec.cmd, cli.argv);
-                const args = commandLineArguments(cli.spec.cmd, parsed.value);
-                const problems = [
-                  ...sameSubcommands(cli, parsed.value),
-                  ...parsed.errors.map((error) => `\`argv\`: ''${error}`),
-                  ...parseCommandLine(cli.spec.cmd, args).errors.map((error) => `''${JSON.stringify(args)}: ''${error}`),
-                ];
-                if (cliArguments({ spec: cli.spec, argv: args }, parsed.value) !== null) {
-                  problems.push(`the value of ''${JSON.stringify(args)} is not the value of \`argv\``);
-                }
-                commandSchema(cli.spec.cmd, parsed.value);
+                // `compare <parsed>`: the parser gives the value of the
+                // arguments.
+                const problems = read(process.argv[3]).flatMap(
+                  (cli: { name: string; spec: { cmd: never }; value: never; args: string[]; parsed: { value: never; errors: string[] } }) => [
+                    ...cli.parsed.errors.map((error) => `''${cli.name}: ''${JSON.stringify(cli.args)}: ''${error}`),
+                    ...(cliArguments({ spec: cli.spec, value: cli.parsed.value }, cli.value) === null
+                      ? []
+                      : [`''${cli.name}: the value of ''${JSON.stringify(cli.args)} is not \`argvValue\``]),
+                  ],
+                );
                 if (problems.length > 0) {
                   console.error(problems.join("\n"));
                   process.exit(1);
                 }
                 EOF
-                esbuild --bundle --platform=node --format=esm --log-level=warning src/parse.ts --outfile=parse.mjs
-                node parse.mjs --cases ${caseFile}
+                esbuild --bundle --platform=node --format=esm --log-level=warning src/cli.ts --outfile=cli.mjs
                 ${lib.concatMapStrings (cli: ''
-                  if ! node parse.mjs ${cli.cli}; then
-                    echo "${cli.name}: the form of the command line does not accept \`argv\`." >&2
-                    exit 1
-                  fi
+                  node cli.mjs write ${cli.cli} > written/${cli.name}.json
                 '') clis}
+                export HOME=$TMPDIR NIX_STATE_DIR=$TMPDIR/nix
+                nix-instantiate --eval --strict --json --readonly-mode --argstr dir "$PWD/written" --expr '
+                  { dir }:
+                  let
+                    lib = import ${pkgs.path}/lib;
+                    usage = import ${../forge/modules/usage.nix} { inherit lib; };
+                  in
+                  lib.mapAttrsToList (
+                    file: _:
+                    let
+                      cli = builtins.fromJSON (builtins.readFile "''${dir}/''${file}");
+                    in
+                    cli
+                    // {
+                      name = lib.removeSuffix ".json" file;
+                      parsed = usage.parseCommandLine cli.spec.cmd cli.args;
+                    }
+                  ) (builtins.readDir dir)
+                ' > parsed.json
+                node cli.mjs compare parsed.json
                 touch $out
               '';
 
@@ -477,7 +539,9 @@
               ''
                 status=0
                 ${lib.concatMapStrings (file: ''
-                  python3 ${validate} ${lib.escapeShellArgs [ file.name ]} ${file.schema} ${file.built} ${file.format} || status=1
+                  python3 ${validate} ${
+                    lib.escapeShellArgs [ file.name ]
+                  } ${file.schema} ${file.built} ${file.format} || status=1
                 '') files}
                 if [ "$status" != 0 ]; then
                   echo "The data of a built file is not valid for the JSON Schema of the file in \`process.publicConfig\`." >&2

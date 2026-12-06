@@ -9,6 +9,8 @@
 let
   module-schema = import (forge-inputs.module-schema + "/lib/module-schema.nix") { inherit lib; };
 
+  usage = import ../../usage.nix { inherit lib; };
+
   configFiles = import ../../../upstream/pkgs/pkgs-lib/config-files.nix {
     inherit lib;
     pkgs = pkgs // {
@@ -39,6 +41,31 @@ in
           (lib.modules.importApply ./config-module.nix { inherit module-schema configFiles; })
           ./config-files.nix
           ./references.nix
+          (
+            { config, ... }:
+            {
+              options.argvValue = lib.mkOption {
+                internal = true;
+                readOnly = true;
+                type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
+                default =
+                  let
+                    parsed = usage.parseCommandLine config.usageSpec.cmd config.argv;
+                  in
+                  if config.usageSpec == null then
+                    null
+                  else
+                    lib.throwIf (parsed.errors != [ ])
+                      "${name}: `process.usageSpec` does not accept `process.argv`: ${lib.concatStringsSep ", " parsed.errors}"
+                      parsed.value;
+                description = ''
+                  Value of `argv` for `usageSpec`, in the format of
+                  `forge/modules/usage.nix`. The form of the command line
+                  gets its value from this option.
+                '';
+              };
+            }
+          )
           {
             options = {
               command = lib.mkOption {

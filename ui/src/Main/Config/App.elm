@@ -314,7 +314,7 @@ type alias AppComponent =
     , -- `process.publicEnvironmentSchema` and `process.publicConfig` for the `forge-config-form` element.
       appComponent_publicEnvironmentSchema : Decode.Value
     , appComponent_publicConfig : Decode.Value
-    , -- `process.usageSpec` and `process.argv` as `{ spec, argv }`, if the image gives its arguments to the service without change.
+    , -- `process.usageSpec` and `process.argvValue` as `{ spec, value }`, if the image gives its arguments to the service without change.
       appComponent_cli : Maybe Decode.Value
     }
 
@@ -339,29 +339,36 @@ decodeAppComponent =
 decodeAppComponentCli : Decoder (Maybe Decode.Value)
 decodeAppComponentCli =
     Decode.map2
-        (\spec argv ->
-            spec
-                |> Maybe.map
-                    (\value ->
-                        Encode.object
-                            [ ( "spec", value )
-                            , ( "argv", Encode.list Encode.string argv )
-                            ]
-                    )
-        )
-        (Decode.maybe (Decode.at [ "process", "usageSpec" ] Decode.value)
-            |> Decode.map
-                (Maybe.andThen
-                    (\value ->
-                        if value == Encode.null then
-                            Nothing
-
-                        else
-                            Just value
-                    )
+        (\spec value ->
+            Maybe.map2
+                (\specValue argvValue ->
+                    Encode.object
+                        [ ( "spec", specValue )
+                        , ( "value", argvValue )
+                        ]
                 )
+                spec
+                value
         )
-        (Decode.oneOf [ Decode.at [ "process", "argv" ] (Decode.list Decode.string), Decode.succeed [] ])
+        (decodeNonNull [ "process", "usageSpec" ])
+        (decodeNonNull [ "process", "argvValue" ])
+
+
+{-| The value at a path, if it is there and not `null`.
+-}
+decodeNonNull : List String -> Decoder (Maybe Decode.Value)
+decodeNonNull path =
+    Decode.maybe (Decode.at path Decode.value)
+        |> Decode.map
+            (Maybe.andThen
+                (\value ->
+                    if value == Encode.null then
+                        Nothing
+
+                    else
+                        Just value
+                )
+            )
 
 
 {-| An enabled configuration file.

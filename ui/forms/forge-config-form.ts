@@ -9,9 +9,8 @@
 // (`process.publicConfig`). The form of the command line is a JSON Schema
 // form of the flags, the arguments and the subcommands of the usage spec.
 // Each subcommand is a choice, with the flags and arguments of that
-// subcommand. The value of the form comes from the default arguments
-// (`process.argv`). If the usage spec does not accept `process.argv`, the
-// form does not show the command line. After each
+// subcommand. The value of the form is the value of the default arguments
+// (`process.argvValue`). After each
 // change, the host element gets a `forge-command` event. Its `detail` has two
 // fields that set each value which is different from the value of the recipe:
 //
@@ -79,10 +78,11 @@ interface UsageCommand {
   subcommand_required?: boolean | null;
 }
 
-// `process.usageSpec` and the default arguments (`process.argv`).
+// `process.usageSpec` and the value of the default arguments
+// (`process.argvValue`).
 export interface Cli {
   spec: { cmd: UsageCommand };
-  argv: string[];
+  value: CommandValue;
 }
 
 export interface Inputs {
@@ -121,12 +121,7 @@ const changedFields = (baseline: unknown, value: unknown, path: string[] = []): 
 const isMounted = (file: ConfigFile, value: unknown): boolean =>
   file.format !== null && changedFields(file.value, value).some(([field]) => field.length > 0);
 
-// The value of a command line is an object for each command. The key of a
-// flag is its name (`--long` or `-s`), the key of a positional argument is
-// `<name>`, and the key `command` contains the subcommand as
-// `{ <name>: <value> }`. A flag without a value is `true`, or the number of
-// times if the flag can occur more than one time. A flag or an argument that
-// can occur more than one time has a list of values.
+// The value of a command line, in the format of `forge/modules/usage.nix`.
 type CommandValue = Record<string, unknown>;
 
 const subcommandKey = "command";
@@ -156,90 +151,6 @@ const normalCommand = (value: unknown): CommandValue => {
     } else if (!isEmpty(item)) result[key] = item;
   }
   return result;
-};
-
-const subcommandName = (command: UsageCommand, name: string): string | undefined =>
-  Object.entries(command.subcommands ?? {}).find(([key, sub]) =>
-    key === name || (sub.aliases ?? []).includes(name) || (sub.hidden_aliases ?? []).includes(name)
-  )?.[0];
-
-// The value of the arguments of a command line, and the problems of the
-// arguments. A global flag can occur after a subcommand. Its value is in the
-// value of the command that has the flag.
-export const parseCommandLine = (spec: UsageCommand, argv: string[]): { value: CommandValue; errors: string[] } => {
-  const value: CommandValue = {};
-  const errors: string[] = [];
-  const levels: { command: UsageCommand; value: CommandValue; args: number }[] = [
-    { command: spec, value, args: 0 },
-  ];
-  const findFlag = (name: string) => {
-    for (let index = levels.length - 1; index >= 0; index--) {
-      const level = levels[index];
-      const flag = (level.command.flags ?? []).find((flag) =>
-        (index === levels.length - 1 || flag.global)
-        && (flag.long.some((long) => name === `--${long}`) || flag.short.some((short) => name === `-${short}`))
-      );
-      if (flag) return { flag, level };
-    }
-    return undefined;
-  };
-  let positionalOnly = false;
-  for (let index = 0; index < argv.length; index++) {
-    const token = argv[index];
-    const level = levels[levels.length - 1];
-    if (!positionalOnly && token === "--") {
-      positionalOnly = true;
-      continue;
-    }
-    if (!positionalOnly && token.startsWith("-") && token !== "-") {
-      const split = token.indexOf("=");
-      const [name, inline] = token.startsWith("--") && split > 0
-        ? [token.slice(0, split), token.slice(split + 1)]
-        : !token.startsWith("--") && token.length > 2
-        ? [token.slice(0, 2), token.slice(2).replace(/^=/, "")]
-        : [token, undefined];
-      const found = findFlag(name);
-      if (!found || (!found.flag.arg && inline !== undefined)) {
-        errors.push(`unknown flag \`${token}\``);
-        continue;
-      }
-      const { flag, level: owner } = found;
-      const key = flagName(flag);
-      if (!flag.arg) {
-        owner.value[key] = flag.count ? Number(owner.value[key] ?? 0) + 1 : true;
-        continue;
-      }
-      const item = inline ?? argv[++index];
-      if (item === undefined) {
-        errors.push(`the flag \`${token}\` has no value`);
-      } else if (flag.var || flag.count) {
-        owner.value[key] = [...(owner.value[key] as string[] | undefined ?? []), item];
-      } else owner.value[key] = item;
-      continue;
-    }
-    const sub = positionalOnly || level.args > 0 ? undefined : subcommandName(level.command, token);
-    if (sub !== undefined) {
-      const subValue: CommandValue = {};
-      level.value[subcommandKey] = { [sub]: subValue };
-      levels.push({ command: level.command.subcommands![sub], value: subValue, args: 0 });
-      continue;
-    }
-    const args = level.command.args ?? [];
-    const arg = args[Math.min(level.args, args.length - 1)];
-    if (arg && (level.args < args.length || arg.var)) {
-      level.args++;
-      if (arg.var) level.value[argName(arg)] = [...(level.value[argName(arg)] as string[] | undefined ?? []), token];
-      else level.value[argName(arg)] = token;
-    } else errors.push(`unknown argument \`${token}\``);
-  }
-  for (const level of levels) {
-    for (const arg of level.command.args ?? []) {
-      if (arg.required && level.value[argName(arg)] === undefined) errors.push(`no value for \`${argName(arg)}\``);
-    }
-  }
-  const last = levels[levels.length - 1].command;
-  if (last.subcommand_required && Object.keys(last.subcommands ?? {}).length > 0) errors.push("no subcommand");
-  return { value, errors };
 };
 
 // The arguments of a value of the command line. Each command has its flags,
@@ -341,12 +252,11 @@ export const commandSchema = (command: UsageCommand, value: CommandValue = {}): 
 };
 
 // The arguments that replace `argv`, or `null` if the value is the value of
-// `argv` or the parser does not accept `argv`.
+// `argv`.
 export const cliArguments = (cli: Cli, value: CommandValue): string[] | null => {
-  const parsed = parseCommandLine(cli.spec.cmd, cli.argv);
-  const baseline = normalCommand(parsed.value);
+  const baseline = normalCommand(cli.value);
   const changed = normalCommand(value);
-  return parsed.errors.length > 0 || JSON.stringify(sortKeys(baseline)) === JSON.stringify(sortKeys(changed))
+  return JSON.stringify(sortKeys(baseline)) === JSON.stringify(sortKeys(changed))
     ? null
     : commandLineArguments(cli.spec.cmd, changed);
 };
@@ -555,13 +465,8 @@ export function mount(host: HTMLElement, inputs: Inputs): () => void {
   styleObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
 
   let environment = schemaDefaults(inputs.environment);
-  // The form of the command line is only available if the parser accepts
-  // `argv`. The check `cli-parser` makes sure that the parser accepts the
-  // `argv` of each recipe.
-  const cli = inputs.cli && parseCommandLine(inputs.cli.spec.cmd, inputs.cli.argv).errors.length === 0
-    ? inputs.cli
-    : null;
-  let options = cli ? parseCommandLine(cli.spec.cmd, cli.argv).value : {};
+  const cli = inputs.cli ?? null;
+  let options = cli ? clone(cli.value) : {};
   const config: Record<string, unknown> = Object.fromEntries(
     Object.entries(inputs.config).map(([path, file]) => [path, clone(file.value)]),
   );

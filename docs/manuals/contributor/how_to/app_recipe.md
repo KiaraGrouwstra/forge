@@ -733,9 +733,9 @@ specification, with the value of `process.argv`:
   `process.argv` does not use them.
 
 The specification must accept `process.argv`. If the specification does not
-know a flag, an argument or a subcommand of `process.argv`, the flake check
-`cli-parser` fails. The variables of `process.environment` must not have a
-`flag` together with `process.usageSpec`, because the arguments of the form
+know a flag, an argument or a subcommand of `process.argv`, the evaluation of
+`process.argvValue` fails. The variables of `process.environment` must not have
+a `flag` together with `process.usageSpec`, because the arguments of the form
 replace these flags.
 
 Put the specification in KDL in `<program>.usage.kdl` in the recipe directory,

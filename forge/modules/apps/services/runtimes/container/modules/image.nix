@@ -105,7 +105,7 @@ in
       help = lib.concatStringsSep " " (
         [ "podman run --rm IMAGE" ]
         ++ lib.optionals (service.process.usageSpec != null) (
-          forge-lib.usageSubcommands service.process.usageSpec.cmd service.process.argv
+          forge-lib.usageSubcommands service.process.argvValue
         )
         ++ [ "--help" ]
       );
