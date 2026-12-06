@@ -157,8 +157,7 @@
           spec-versions =
             let
               files = lib.filter (
-                file:
-                lib.hasSuffix ".usage.kdl" (toString file) || lib.hasSuffix ".schema.json" (toString file)
+                file: lib.hasSuffix ".usage.kdl" (toString file) || lib.hasSuffix ".schema.json" (toString file)
               ) (lib.filesystem.listFilesRecursive ../recipes);
 
               record =
@@ -193,9 +192,8 @@
                 else if current == null then
                   [ "${name}: the package `pkgs.${package}` does not exist." ]
                 else
-                  lib.optional (
-                    recorded != current
-                  ) "${name}: the file is from ${package} ${recorded}, but the package is ${package} ${current}. ${remedy}";
+                  lib.optional (recorded != current)
+                    "${name}: the file is from ${package} ${recorded}, but the package is ${package} ${current}. ${remedy}";
 
               problems = lib.concatMap problem files;
             in
