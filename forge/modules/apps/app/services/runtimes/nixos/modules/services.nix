@@ -5,7 +5,33 @@
   lib,
   ...
 }:
+let
+  parametersFile = "/etc/forge/${app.name}/parameters.env";
+
+  toLine =
+    name: parameter:
+    "# ${name}="
+    + lib.optionalString (parameter.value != null) (
+      lib.escapeShellArg (lib.generators.mkValueStringDefault { } parameter.value)
+    );
+
+  parametersText = lib.concatLines (
+    [
+      "# Parameters of ${app.name}. Uncomment a line to change its value. Then restart the services:"
+      "# systemctl restart ${toString (lib.attrNames app.services.components)}"
+    ]
+    ++ lib.mapAttrsToList toLine app.environmentParameters
+  );
+
+  escapeTmpfilesArgument = lib.replaceStrings [ "\\" "%" "\n" ] [ "\\\\" "%%" "\\n" ];
+in
 {
+  # Make the file only if it does not exist, to keep the changes of the user.
+  systemd.tmpfiles.rules = lib.optionals (app.environmentParameters != { }) [
+    "d ${dirOf parametersFile} 0755 root root -"
+    "f ${parametersFile} 0644 root root - ${escapeTmpfilesArgument parametersText}"
+  ];
+
   users.groups = lib.mkMerge (
     lib.mapAttrsToList (serviceName: _: { ${serviceName} = { }; }) (
       lib.filterAttrs (_: service: service.process.user != "prefer-dynamic") app.services.components
@@ -50,6 +76,8 @@
           Restart = "always";
           RestartSec = "1";
           RuntimeDirectory = runtimeDirectory;
+          # The values in this file replace the values of `environment`.
+          EnvironmentFile = "-${parametersFile}";
           PassEnvironment = lib.attrNames service.process.environmentValues;
           User = lib.mkDefault serviceName;
           Group = lib.mkDefault serviceName;
