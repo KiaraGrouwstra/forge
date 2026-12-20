@@ -165,12 +165,19 @@ in
       );
       default = { };
       # Recipes read the values directly, for example `app.parameters.port`.
-      apply = lib.mapAttrs (_: parameter: parameter.value);
+      # A value that can change at run time is not available to the recipe.
+      apply =
+        parameters:
+        lib.mapAttrs (_: parameter: parameter.value) (
+          lib.filterAttrs (_: parameter: parameter.environment == null) parameters
+        );
       description = ''
         Parameters of the application, to use in the recipe.
 
         In the application configuration, each parameter is its value, for
-        example `config.apps.<name>.parameters.port`.
+        example `config.apps.<name>.parameters.port`. A parameter with
+        `environment` is not there, because its value can change at run time.
+        Use the environment variable instead.
 
         Users can change the values with the `override` function of the
         application output, for example `apps.<name>.override { port = 9090; }`.
@@ -191,6 +198,14 @@ in
           };
         }
       '';
+    };
+    parameterValues = lib.mkOption {
+      type = lib.types.attrsOf lib.types.anything;
+      default = lib.mapAttrs (_: parameter: parameter.value) parameterSpecs;
+      defaultText = lib.literalMD "the `value` of each parameter";
+      description = "Values of all parameters, for the UI and the `override` function.";
+      readOnly = true;
+      internal = true;
     };
     parameterDescriptions = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;

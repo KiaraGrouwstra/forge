@@ -32,9 +32,8 @@
         The user of a built service can change the value of the variable at
         run time, for example with `podman run -e`. Thus, the recipe must use
         the variable, and not the value of the parameter, to configure the
-        service. For example, use `$NAME` in `process.argv`. The value of the
-        parameter must not be in `configData.<file>.parameters` or in
-        `endpoints`, because a change at run time does not change these.
+        service. For example, use `$NAME` in `process.argv`. The parameter is
+        not in `app.parameters`.
       '';
       example = "BASE_URL";
     };

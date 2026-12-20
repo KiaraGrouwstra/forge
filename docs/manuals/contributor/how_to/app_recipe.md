@@ -322,11 +322,10 @@ For a value that a user can change after build, use an application
 variable. All services of the application get the variable. The user of a
 service sees the variable, for example in the labels of the container image,
 and can change its value at run time. Thus, the service must read the variable,
-and not the value of the parameter. If the program does not read the variable,
-use `$NAME` in `process.argv`. Do not use the parameter in the `parameters` of a
-`process.configData` item or in `endpoints`, because a change at run time does
-not change these. Evaluation fails if a `process.configData` item uses such a
-parameter.
+and `app.parameters` does not contain the parameter. If the program does not
+read the variable, use `$NAME` in `process.argv`. For a port, an endpoint or the
+`parameters` of a `process.configData` item, use a parameter without
+`environment`.
 
 A parameter with `environment` has a `type` (`string`, `integer` or `boolean`,
 by default the type of `value`) and optionally a list of permitted values in
