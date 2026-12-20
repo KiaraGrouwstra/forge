@@ -157,20 +157,32 @@ in
       };
     };
 
-    parameters = lib.mkMerge [
-      (lib.importJSON ./cdxgen.env.json)
-      {
-        port = {
-          value = 9090;
-          description = "Port of the cdxgen server API.";
-        };
-        CDXGEN_SERVER_HOST = {
-          value = "0.0.0.0";
-          description = "Address that the server listens on.";
-          environment = "CDXGEN_SERVER_HOST";
-        };
-      }
-    ];
+    parameters = {
+      port = {
+        value = 9090;
+        description = "Port of the cdxgen server API.";
+      };
+      CDXGEN_SERVER_HOST = {
+        value = "0.0.0.0";
+        description = "Address that the server listens on.";
+        environment = "CDXGEN_SERVER_HOST";
+      };
+      CDXGEN_DEBUG_MODE = {
+        value = "info";
+        description = "Verbosity of the service logs.";
+        environment = "CDXGEN_DEBUG_MODE";
+        enum = [
+          "info"
+          "debug"
+          "verbose"
+        ];
+      };
+      FETCH_LICENSE = {
+        value = false;
+        description = "Query public registries to resolve package licenses.";
+        environment = "FETCH_LICENSE";
+      };
+    };
 
     services = {
       components.cdxgen = {

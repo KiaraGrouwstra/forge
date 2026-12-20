@@ -105,7 +105,7 @@ in
       runtimes.shell.enable = true;
     };
 
-    parameters = (lib.importJSON ./garage.env.json) // {
+    parameters = {
       rpcPort = {
         value = 3900;
         description = "Port of the Garage RPC, for the nodes of the cluster.";
@@ -117,6 +117,11 @@ in
       adminApiPort = {
         value = 3902;
         description = "Port of the Garage admin API.";
+      };
+      RUST_LOG = {
+        value = "netapp=info,garage=info";
+        description = "Log filter of the service, for example `garage=debug`.";
+        environment = "RUST_LOG";
       };
     };
 
